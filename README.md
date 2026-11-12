@@ -35,6 +35,8 @@ with a clear message.
 | `tests.json` | both | The shared test plan — **order matters**, both sides read the same file |
 | `selftest_synthetic.py` | either | Hardware-free regression test of the analyzer DSP (synthesizes HackRF-format captures) |
 | `usb_check.sh` | Pi | Verifies the USRP negotiated USB 3 (loads firmware first — see gotcha below) |
+| `gate_monitor.py` | Pi | Measures the PA gate with the Pi's own GPIO — no scope, no RF access |
+| `gate_sim.py` | Pi | Drives a known pulse train on a Pi pin, to self-test `gate_monitor.py` with no USRP |
 
 ## Setup
 
@@ -117,6 +119,113 @@ duty ±30 %, BW ±25 % + sweep must be positive (upchirp), carrier within
   signal-detection sync): not yet exercised against real hardware — first
   live run may need `--lna/--vga` tuning. Start with defaults; if SNR
   printed per test is < 20 dB, raise gains or move antennas closer.
+
+## PA gate (SSPA)
+
+`chirp_tx.py --gate` drives a per-pulse TTL gate for an external SSPA on the
+USRP front-panel **GPIO_0**, using ATR.
+
+**Read `CLAUDE.md` before wiring or connecting an amplifier.** It carries the
+safety rules and the verified UHD GPIO reference. The short version of why this
+matters: the pin **floats HIGH** on an FPGA pullup from power-on until this
+script configures it, so a directly-wired PA is *enabled* during boot and FPGA
+load. That is not fail-safe.
+
+### How it works
+
+`--gate` changes the TX structure, it is not just a GPIO call:
+
+- **Without `--gate`**: one continuous stream, zero-filled between chirps. The
+  radio transmits 100 % of the time, so ATR_TX would sit high forever — a
+  stuck-high gate, useless for gating a PA.
+- **With `--gate`**: **one timed burst per pulse.** ATR_TX follows the radio's
+  `run_tx`, which drops at `end_of_burst`, so the pin falls between bursts.
+
+The gate is `--gate-factor` × the pulse length, with the chirp **centered** in
+it and zeros either side. The padding is load-bearing: the ATR edge *leads* the
+RF by the AD9361's TX latency, which UHD neither documents nor compensates, so
+without a trailing pad the gate would close while the last of the RF is still
+coming out. Factor 10 gives 4.5 pulse-widths of margin on each side.
+
+| `--gate-factor` | 5 µs pulse @ 2 kHz PRF | Gate duty |
+|---|---|---|
+| 10 | 50 µs gate / 500 µs period | 10 % |
+| 4 | 20 µs gate / 500 µs period | 4 % |
+
+The gate must fit inside the PRI; the script rejects combinations that don't and
+tells you the maximum factor for your PRF.
+
+### Measuring it without a scope
+
+**If you have a scope, use the scope.** It gives absolute edge timing, rise/fall
+shape, overshoot, and — against a power detector — the gate-vs-RF offset, none
+of which the Pi-side monitor can see. `gate_monitor.py` is a substitute for not
+having one, plus the one job a scope is bad at: long unattended soak runs that
+count missing pulses and exit non-zero (`--duration 1200`), suitable for
+dropping into `run_test_sequence.py`.
+
+`gate_monitor.py` reads the gate with the Pi's own GPIO, using libgpiod v2
+kernel edge timestamps:
+
+```
+USRP GPIO header pin 2 (GPIO_0) --[1 kOhm]--> Pi header pin 11 (GPIO17)
+USRP GPIO header pin 6 (GND)    ------------> Pi header pin 9  (GND)
+```
+
+**Check the connector designator against your board first.** UHD 4.10's pinout
+table calls the 12-pin GPIO header **J6** and calls J5 the **JTAG** header. Pin
+2 = GPIO_0 and pin 6 = GND match that table; only the J-number is in doubt.
+Never connect the 3.3 V pins (1 and 7) or anything 5 V to the Pi.
+
+```bash
+# terminal 1
+python3 chirp_tx.py --freq 2000e6 --prf 2000 --pulse-len 5e-6 \
+    --gate --gate-factor 10 --gain 0 --duration 30
+# terminal 2 — chirp_tx prints this exact line for you
+python3 gate_monitor.py --duration 30 --expect-width 50e-6 --expect-period 500e-6
+```
+
+It prints width / period / duty once a second plus a missed-edge count, flags
+**STUCK HIGH** or **no edges**, and `--expect-width` / `--expect-period` /
+`--tol` (default 5 µs) give PASS/FAIL and an exit code.
+
+Accuracy is about **±5 µs** — interrupt latency. Good for: is the gate
+switching, is it stuck, what are the width/period/duty. It says **nothing**
+about gate-vs-RF timing. That needs a scope (see below).
+
+If `chirp_tx` reports **late/dropped** bursts, that many gate pulses are simply
+missing, and `gate_monitor`'s missed-edge count should agree. **Underruns** are
+worse: each one truncates a gate pulse mid-pulse.
+
+### Self-testing the monitor with no USRP
+
+Only worth doing if you have **no scope and no radio**. With a scope on the
+bench, calibrate `gate_monitor.py` by running it alongside the scope on the real
+gate instead — same signal, two instruments. That is a better check than this
+one, because `gate_sim.py`'s timing is userspace and jitters by hundreds of µs
+while the monitor resolves ±5 µs.
+
+`gate_sim.py` drives a known pulse train from the Pi so you can validate
+`gate_monitor.py` with no radio and no RF. Jumper **pin 13 (GPIO27) → pin 11
+(GPIO17)**, disconnect the USRP gate wire first so two outputs aren't fighting,
+then:
+
+```bash
+python3 gate_sim.py --duration 20            # terminal 1: 5 ms / 50 ms, 10 % duty
+python3 gate_monitor.py --duration 20        # terminal 2: should agree
+```
+
+Its timing is userspace, so use the millisecond defaults, not microseconds —
+this validates the monitor's arithmetic and its stuck/no-edge logic, not µs
+accuracy. `--stuck-high` exercises the STUCK HIGH path.
+
+### What still needs a scope
+
+The **gate-vs-RF offset** is unknown and unbounded by anything in UHD. To
+measure it, scope the gate on one channel and a power detector on the other —
+**with the detector on the USRP output directly, not on a PA.** Only once that
+offset is known, and the padding is confirmed to cover it, does connecting an
+amplifier make sense.
 
 ## Technician GUI (Mac)
 

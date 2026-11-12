@@ -26,6 +26,7 @@ Override interpreters with PULSE_B206_PY / PULSE_RC_PY if your setup differs.
 import atexit
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -67,6 +68,17 @@ LIMITS = {
     "amp":      (0.05, 1.0),
 }
 TX_RATE = 25e6
+# Measured on this Pi 2026-11-12: gated bursts are defect-free to 9 kHz and
+# break at 10 kHz; the host plateaus at ~8200 timed send() calls/s regardless of
+# PRF. This caps the BURST rate, not the pulse rate — batch gating puts many
+# pulses in one burst, which is how a 200 kHz pulse train gets gated at all.
+GATE_PRF_CLEAN_MAX = 9000.0
+GATE_SEND_CEILING = 8200
+# Above that PRF, per-pulse gating switches to gate_stream.py, which packs many
+# burst packets into each USB transfer. 1575 transfers/s is verified (200 kHz,
+# 0.5 us gate); the cap below is a conservative guess, not a measured limit.
+PACKED_MAX_FRAME = 8176
+PACKED_XFERS_MAX = 5000.0
 
 state = {"tx": None, "params": None, "streaming": False}
 hackrf_lock = threading.Lock()
@@ -122,7 +134,7 @@ def stop_tx():
     state["params"] = None
     state["streaming"] = False
     try:
-        subprocess.run(["pkill", "-f", r"python[0-9.]* .*chirp_tx\.py"],
+        subprocess.run(["pkill", "-f", r"python[0-9.]* .*(chirp_tx|gate_stream)\.py"],
                        capture_output=True)
     except FileNotFoundError:
         pass
@@ -146,6 +158,108 @@ def validate(p):
     if out["bw_mhz"] * 1e6 > TX_RATE:
         return None, f"chirp BW {out['bw_mhz']} MHz exceeds TX rate {TX_RATE/1e6} MS/s"
     out["pulse_us"] = pulse_us
+
+    # ---- PA gate (optional) ----
+    out["gate"] = bool(p.get("gate"))
+    if out["gate"] and p.get("gate_kind") == "batch":
+        # One burst carries N pulses, so the host sends one command per BATCH.
+        # The ceiling applies to the BATCH rate, not the pulse rate — which is
+        # how a 200 kHz pulse train can be gated at all.
+        try:
+            nb = int(p.get("gate_batch", 40))
+            bp_us = float(p.get("batch_period_us", 1000.0))
+        except (TypeError, ValueError):
+            return None, "bad batch parameters"
+        if nb < 2:
+            return None, "pulses per batch must be at least 2"
+        if bp_us <= 0:
+            return None, "batch period must be positive"
+        pri_us = 1e6 / out["prf_hz"]
+        gate_us = (pri_us - pulse_us) + nb * pri_us
+        if gate_us >= bp_us:
+            return None, (f"batch gate {gate_us:.2f} us ({nb} pulses at {pri_us:.2f} us "
+                          f"spacing) does not fit the {bp_us:.2f} us batch period. "
+                          f"Raise the period or lower the batch size.")
+        rate = 1e6 / bp_us
+        if rate > GATE_PRF_CLEAN_MAX:
+            return None, (f"{rate:.0f} gate pulses/s exceeds the measured ceiling of "
+                          f"{GATE_PRF_CLEAN_MAX:.0f}/s. Raise the batch period.")
+        out.update(gate_kind="batch", gate_batch=nb, batch_period_us=bp_us,
+                   gate_us=gate_us, gate_factor=gate_us / pulse_us)
+        return out, None
+
+    if out["gate"]:
+        out["gate_kind"] = p.get("gate_kind") or "pulse"
+        gw = p.get("gate_width_us")
+        if gw not in (None, "", 0):
+            # explicit width wins over factor, matching chirp_tx --gate-width
+            try:
+                gate_us = float(gw)
+            except (TypeError, ValueError):
+                return None, "bad gate_width_us"
+            if gate_us < pulse_us:
+                return None, (f"gate width {gate_us:.3f} us is narrower than the "
+                              f"{pulse_us:.3f} us pulse it is meant to cover")
+            gf = gate_us / pulse_us
+        else:
+            try:
+                gf = float(p.get("gate_factor", 10.0))
+            except (TypeError, ValueError):
+                return None, "bad gate_factor"
+            if not (1.0 <= gf <= 100.0):
+                return None, f"gate_factor {gf} outside 1..100"
+            gate_us = pulse_us * gf
+        pri_us = 1e6 / out["prf_hz"]
+        if gate_us >= pri_us:
+            return None, (f"gate {gate_us:.3f} us ({gf:g} x {pulse_us:.3f} us pulse) does "
+                          f"not fit the {pri_us:.3f} us pulse spacing — consecutive gates "
+                          f"would merge. Use a width under {pri_us:.3f} us.")
+        out["gate_us"], out["gate_factor"] = gate_us, gf
+
+        if out["gate_kind"] == "group":
+            # Each pulse keeps its own gate; the GROUP repeats slowly so the host
+            # only has to average N/group_period sends/s. The whole group is
+            # pre-queued and the FPGA fires each burst off its own timestamp.
+            try:
+                ng = int(p.get("gate_group", 100))
+                gp_us = float(p.get("group_period_us", 20000.0))
+            except (TypeError, ValueError):
+                return None, "bad group parameters"
+            if ng < 2:
+                return None, "pulses per group must be at least 2"
+            span_us = ng * pri_us
+            if span_us > gp_us:
+                return None, (f"{ng} pulses span {span_us:.2f} us, which does not fit the "
+                              f"{gp_us:.2f} us group period. Raise the period or lower "
+                              f"the group size.")
+            avg = ng / gp_us * 1e6
+            if avg > GATE_PRF_CLEAN_MAX:
+                return None, (f"{avg:.0f} bursts/s average ({ng} pulses every "
+                              f"{gp_us/1000:.2f} ms) exceeds the measured host ceiling of "
+                              f"{GATE_PRF_CLEAN_MAX:.0f}/s. Raise the group period, or "
+                              f"put fewer pulses in each group.")
+            out.update(gate_group=ng, group_period_us=gp_us)
+            return out, None
+
+        if out["prf_hz"] > GATE_PRF_CLEAN_MAX:
+            # Too fast for one USB transfer per burst. gate_stream.py packs many
+            # burst packets into each transfer instead (stock FPGA, verified on
+            # hardware 2026-11-12 at 200 kHz), so the limit becomes transfers/s.
+            n_gate = max(2, round(gate_us * 1e-6 * TX_RATE))
+            per_xfer = max(1, PACKED_MAX_FRAME // (16 + 4 * n_gate))
+            xfers = out["prf_hz"] / per_xfer
+            if xfers > PACKED_XFERS_MAX:
+                return None, (f"{xfers:.0f} USB transfers/s needed (gate of {n_gate} "
+                              f"samples, {per_xfer} bursts per transfer) is above the "
+                              f"{PACKED_XFERS_MAX:.0f}/s this host is trusted for. Use a "
+                              f"narrower gate or a lower PRF.")
+            out["gate_kind"] = "packed"
+            out["allow_short_gate"] = bool(p.get("allow_short_gate"))
+            min_us = pulse_us + 1.32       # gate_stream.FPGA_TX_PIPE
+            if gate_us < min_us - 1e-6 and not out["allow_short_gate"]:
+                return None, (f"gate {gate_us:.2f} us is under pulse + 1.32 us "
+                              f"({min_us:.2f} us): the RF pulse would be cut short or "
+                              f"missing. Widen the gate, or tick 'Short gate'.")
     return out, None
 
 
@@ -156,15 +270,32 @@ def flash_tx(p):
     if err:
         return {"ok": False, "error": err}
     stop_tx()
-    cmd = [B206_PY, "-u", os.path.join(HERE, "chirp_tx.py"),
-           "--extended",
-           "--freq", f"{params['freq_mhz']}e6",
+    packed = params.get("gate") and params.get("gate_kind") == "packed"
+    cmd = [B206_PY, "-u", os.path.join(HERE, "gate_stream.py" if packed else "chirp_tx.py")]
+    if not packed:
+        cmd += ["--extended"]
+    cmd += ["--freq", f"{params['freq_mhz']}e6",
            "--rate", str(TX_RATE),
            "--chirp-bw", f"{params['bw_mhz']}e6",
            "--prf", str(params["prf_hz"]),
            "--pulse-len", f"{params['pulse_us']}e-6",
            "--gain", str(params["gain"]),
            "--amp", str(params["amp"])]
+    if packed:
+        cmd += ["--gate-width", f"{params['gate_us']}e-6"]
+        if params.get("allow_short_gate"):
+            cmd += ["--allow-short-gate"]
+    elif params.get("gate"):
+        if params.get("gate_kind") == "batch":
+            cmd += ["--gate", "--gate-batch", str(params["gate_batch"]),
+                    "--batch-period", f"{params['batch_period_us']}e-6"]
+        elif params.get("gate_kind") == "group":
+            cmd += ["--gate", "--gate-width", f"{params['gate_us']}e-6",
+                    "--gate-group", str(params["gate_group"]),
+                    "--group-period", f"{params['group_period_us']}e-6"]
+        else:
+            # pass the width explicitly so the GUI and chirp_tx cannot disagree
+            cmd += ["--gate", "--gate-width", f"{params['gate_us']}e-6"]
     log = open(TX_LOG, "w")
     state["tx"] = subprocess.Popen(cmd, cwd=HERE, stdout=log, stderr=log)
     state["params"] = params
@@ -184,19 +315,84 @@ def flash_tx(p):
             "note": "USRP initializing (loading firmware/FPGA) — up to ~30 s"}
 
 
+def _grab(pat, text, cast=int):
+    m = re.search(pat, text)
+    return cast(m.group(1)) if m else None
+
+
 def parse_tx_stats():
-    """Pull seconds-sent and underflow count from chirp_tx's per-second lines."""
-    log = tail(TX_LOG, 3000)
-    sent = under = None
+    """Latest per-second health line from chirp_tx. Handles BOTH shapes:
+
+    continuous: [tx]   5.0 s sent | underflows: 0 | other events: 0
+    gated:      [tx] 2734 bursts (  1.4 s of pulses) | underflows: 0
+                     | late/dropped: 0 | short: 0 | other: 0
+    """
+    log = tail(TX_LOG, 4000)
     for line in reversed(log.splitlines()):
-        if line.startswith("[tx]") and "underflows:" in line:
-            try:
-                sent = float(line.split("s sent")[0].split("]")[1])
-                under = int(line.split("underflows:")[1].split("|")[0])
-            except (IndexError, ValueError):
-                pass
-            break
-    return sent, under
+        if not line.startswith("[tx]") or "underflows:" not in line:
+            continue
+        return {
+            "underflows": _grab(r"underflows:\s*(\d+)", line),
+            "late": _grab(r"late/dropped:\s*(\d+)", line),
+            "short": _grab(r"short:\s*(\d+)", line),
+            "other": _grab(r"other(?: events)?:\s*(\d+)", line),
+            "bursts": _grab(r"^\[tx\]\s*(\d+)\s*bursts", line),
+            "sent_s": (_grab(r"([\d.]+)\s*s sent", line, float)
+                       or _grab(r"\(\s*([\d.]+)\s*s of pulses\)", line, float)),
+        }
+    return None
+
+
+def parse_resyncs():
+    """Sum the skipped-slot counts. A resync means pulses went missing even
+    though every error counter still reads zero, so surface it like an error."""
+    total = 0
+    try:
+        with open(TX_LOG, errors="ignore") as f:
+            for ln in f:
+                n = _grab(r"skipped (\d+) PRI slots", ln)
+                if n:
+                    total += n
+    except OSError:
+        return 0
+    return total
+
+
+def parse_gate_info():
+    """The [gate] line chirp_tx prints once, with the real quantised numbers.
+
+    Read the HEAD of the log, not tail(): the line is emitted before the
+    transmit loop starts, so on a long run it scrolls out of any tail window.
+    """
+    try:
+        with open(TX_LOG, errors="ignore") as f:
+            head = f.read(8000)
+    except OSError:
+        return None
+    # per-pulse / group mode
+    m = re.search(r"\[gate\] width ([\d.]+) us \((\d+) samp\) \| period ([\d.]+) us"
+                  r" \| gate duty ([\d.]+)%", head)
+    if m:
+        info = {"width_us": float(m.group(1)), "samps": int(m.group(2)),
+                "period_us": float(m.group(3)), "duty_pct": float(m.group(4))}
+        g = re.search(r"\[gate\] GROUP of (\d+) separately-gated pulses every "
+                      r"([\d.]+) ms", head)
+        if g:
+            info.update(mode="group", group=int(g.group(1)),
+                        group_period_ms=float(g.group(2)))
+        elif "[gate] PACKED" in head:
+            info["mode"] = "packed"
+        else:
+            info["mode"] = "pulse"
+        return info
+    # batch mode prints a different shape
+    m = re.search(r"\[gate\] BATCH of (\d+) pulses \| gate ([\d.]+) us \((\d+) samp\)"
+                  r" every ([\d.]+) us \| gate duty ([\d.]+)%", head)
+    if m:
+        return {"mode": "batch", "batch": int(m.group(1)), "width_us": float(m.group(2)),
+                "samps": int(m.group(3)), "period_us": float(m.group(4)),
+                "duty_pct": float(m.group(5))}
+    return None
 
 
 def status():
@@ -212,10 +408,16 @@ def status():
     if alive and not state["streaming"] and _log_contains(TX_LOG, "transmitting"):
         state["streaming"] = True
     streaming = alive and state["streaming"]
-    sent, under = parse_tx_stats() if streaming else (None, None)
-    return {"tx": streaming, "starting": alive and not streaming,
-            "params": state["params"], "sent_s": sent, "underflows": under,
-            "detail": tail(TX_LOG, 400) if alive else ""}
+    stats = parse_tx_stats() if streaming else None
+    out = {"tx": streaming, "starting": alive and not streaming,
+           "params": state["params"], "stats": stats,
+           "resyncs": parse_resyncs() if streaming else None,
+           "gate_info": parse_gate_info() if streaming else None,
+           "detail": tail(TX_LOG, 400) if alive else ""}
+    # keep the old flat keys so nothing else that reads this breaks
+    out["sent_s"] = stats.get("sent_s") if stats else None
+    out["underflows"] = stats.get("underflows") if stats else None
+    return out
 
 
 def probe_usrp():

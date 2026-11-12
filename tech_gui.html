@@ -69,6 +69,25 @@
   #measure .m b{display:block;font-size:17px;font-weight:700;color:var(--acc)}
   #measure .m span{color:var(--dim);font-size:11px;letter-spacing:.5px}
   #clipwarn{color:var(--err);font-weight:700;display:none}
+  /* PA gate block */
+  .gatehdr{margin:16px 0 6px;padding-top:12px;border-top:1px solid var(--line);
+           font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim)}
+  .chk{flex:1;color:var(--txt);display:flex;align-items:center;gap:7px;cursor:pointer}
+  #gatebox{display:none}
+  .gatenote{font-size:12px;margin:6px 0 0;white-space:pre-wrap}
+  .gatenote.warn{color:var(--warn)} .gatenote.err{color:var(--err)}
+  .gatenote.ok{color:var(--ok)}
+  /* live health counters */
+  #health{display:none;gap:8px;margin-top:12px;flex-wrap:wrap}
+  #health.on{display:flex}
+  .ctr{flex:1 1 72px;background:#0d1117;border:1px solid var(--line);
+       border-radius:7px;padding:7px 9px;text-align:center}
+  .ctr b{display:block;font-size:18px;font-weight:700;color:var(--ok);
+         font-family:ui-monospace,Menlo,monospace}
+  .ctr span{color:var(--dim);font-size:9px;letter-spacing:.5px}
+  .ctr.bad{border-color:var(--err);background:#2d1214;box-shadow:0 0 8px #f8514955}
+  .ctr.bad b{color:var(--err)}
+  .ctr.neutral b{color:var(--acc)}
 </style>
 </head>
 <body>
@@ -108,6 +127,60 @@
     <div class="row"><label>Baseband amp</label>
       <input id="amp" type="number" value="0.7" step="0.05" min="0.05" max="1">
       <span class="unit">0–1</span></div>
+
+    <div class="gatehdr">PA gate (SSPA)</div>
+    <div class="row"><label>Gate on GPIO_0</label>
+      <label class="chk"><input id="gate" type="checkbox"> drive gate via ATR_TX</label></div>
+    <div id="gatebox">
+      <div class="row"><label>Gate mode</label>
+        <select id="gatekind">
+          <option value="pulse">one gate per pulse (continuous)</option>
+          <option value="group">group of N separately-gated pulses</option>
+          <option value="batch">one gate across a batch of pulses</option>
+        </select></div>
+
+      <div id="pulsegate">
+        <div class="row"><label>Set gate by</label>
+          <select id="gatemode">
+            <option value="factor">multiple of pulse</option>
+            <option value="width">width in µs</option>
+          </select></div>
+        <div class="row" id="rowfactor"><label>Gate factor</label>
+          <input id="gatefactor" type="number" value="10" step="0.5" min="1" max="100">
+          <span class="unit">×</span></div>
+        <div class="row" id="rowwidth" style="display:none"><label>Gate width</label>
+          <input id="gatewidthin" type="number" value="2" step="0.1" min="0.04">
+          <span class="unit">µs</span></div>
+        <div class="row"><label>Short gate</label>
+          <label class="chk"><input id="shortgate" type="checkbox"> allow gate shorter than
+            pulse + 1.32 µs (fast path)</label></div>
+      </div>
+
+      <div id="groupgate" style="display:none">
+        <div class="row"><label>Pulses per group</label>
+          <input id="gategroup" type="number" value="100" step="1" min="2">
+          <span class="unit">×</span></div>
+        <div class="row"><label>Group period</label>
+          <input id="groupperiod" type="number" value="20" step="1" min="0.01">
+          <span class="unit">ms</span></div>
+      </div>
+
+      <div id="batchgate" style="display:none">
+        <div class="row"><label>Pulses per batch</label>
+          <input id="gatebatch" type="number" value="40" step="1" min="2">
+          <span class="unit">×</span></div>
+        <div class="row"><label>Batch period</label>
+          <input id="batchperiod" type="number" value="1000" step="10" min="1">
+          <span class="unit">µs</span></div>
+      </div>
+
+      <div class="derived">gate = <b id="gatewidth">—</b> µs in a <b id="gateperiod">—</b> µs
+        period &nbsp;·&nbsp; gate duty <b id="gateduty">—</b>%</div>
+      <div class="derived">pad <b id="gatepad">—</b> µs before and after the RF
+        &nbsp;·&nbsp; <b id="gaterate">—</b> gate pulses/s</div>
+      <div id="gatenote" class="gatenote"></div>
+    </div>
+
     <div class="btns">
       <button id="flash" class="primary">⚡ Flash &amp; Transmit</button>
       <button id="reflash" class="reflash" disabled>🔁 Update &amp; Re-flash</button>
@@ -115,6 +188,14 @@
     </div>
     <div id="msg"></div>
     <div id="txmeta"></div>
+    <div id="health">
+      <div class="ctr"><b id="c_under">—</b><span>UNDERRUNS</span></div>
+      <div class="ctr"><b id="c_late">—</b><span>LATE / DROPPED</span></div>
+      <div class="ctr"><b id="c_short">—</b><span>SHORT SENDS</span></div>
+      <div class="ctr"><b id="c_resync">—</b><span>SKIPPED SLOTS</span></div>
+      <div class="ctr"><b id="c_bursts">—</b><span>BURSTS</span></div>
+    </div>
+    <div id="healthnote" class="gatenote"></div>
     <div id="log"></div>
   </section>
 
@@ -176,13 +257,175 @@ $('duty').oninput = () => {
   if (d > 0) $('dutyslider').value = dutyToSlider(Math.min(DUTY_MAX, Math.max(DUTY_MIN, d)));
   refreshDerived();
 };
-$('prf').oninput = refreshDerived;
+/* ---- PA gate ---- */
+const GATE_BURST_RATE_MAX = 9000;  // measured on this Pi; see CLAUDE.md
+function refreshGate(){
+  const on = $('gate').checked;
+  $('gatebox').style.display = on ? 'block' : 'none';
+  if (!on){ $('gatenote').textContent = ''; return; }
+  const duty = parseFloat($('duty').value) || 0;
+  const prf  = parseFloat($('prf').value)  || 1;
+  const kind  = $('gatekind').value;
+  const batch = kind === 'batch', group = kind === 'group';
+  // group mode still needs the per-pulse gate width, so show that block too
+  $('pulsegate').style.display = batch ? 'none' : 'block';
+  $('groupgate').style.display = group ? 'block' : 'none';
+  $('batchgate').style.display = batch ? 'block' : 'none';
+  const pulse_us = duty/100/prf*1e6;
+  const pri_us   = 1e6/prf;                  // spacing between pulses
+
+  let gate_us, period_us, pad_us, nb = 0, ng = 0, gperiod_us = 0, avg_rate = 0;
+  if (batch){
+    // one burst holds nb pulses; the gate spans the whole batch plus one PRI of
+    // guard, so the host sends one command per BATCH instead of per pulse
+    nb = Math.max(2, parseInt($('gatebatch').value) || 2);
+    period_us = parseFloat($('batchperiod').value) || 1;
+    gate_us = (pri_us - pulse_us) + nb*pri_us;
+    pad_us = pri_us - pulse_us;
+  } else {
+    const byWidth = $('gatemode').value === 'width';
+    $('rowfactor').style.display = byWidth ? 'none' : 'flex';
+    $('rowwidth').style.display  = byWidth ? 'flex' : 'none';
+    gate_us = byWidth ? (parseFloat($('gatewidthin').value) || 0)
+                      : pulse_us*(parseFloat($('gatefactor').value) || 1);
+    period_us = pri_us;
+    pad_us = (gate_us - pulse_us)/2;
+  }
+  if (group){
+    // each pulse keeps its own gate; the GROUP is what repeats slowly, so the
+    // host only averages N/group_period sends/s instead of the full pulse rate
+    ng = Math.max(2, parseInt($('gategroup').value) || 2);
+    gperiod_us = (parseFloat($('groupperiod').value) || 1)*1000;
+    avg_rate = ng/gperiod_us*1e6;
+  }
+  const gate_rate = group ? avg_rate : 1e6/period_us;
+  $('gatewidth').textContent  = gate_us.toFixed(3);
+  $('gateperiod').textContent = period_us.toFixed(2);
+  $('gateduty').textContent   = (gate_us/period_us*100).toFixed(2);
+  $('gatepad').textContent    = pad_us.toFixed(3);
+  $('gaterate').textContent   = gate_rate.toFixed(0);
+
+  const notes = [], n = $('gatenote');
+  let cls = 'ok';
+  if (gate_us >= period_us){
+    notes.push(batch
+      ? `✖ batch gate ${gate_us.toFixed(2)} µs (${nb} pulses) does not fit the ` +
+        `${period_us.toFixed(2)} µs batch period — raise the period or shrink the batch`
+      : `✖ gate ${gate_us.toFixed(3)} µs does not fit the ${pri_us.toFixed(3)} µs ` +
+        `pulse spacing — consecutive gates would merge into one. Use a width under ` +
+        `${pri_us.toFixed(3)} µs (factor under ${(pri_us/pulse_us).toFixed(2)})`);
+    cls = 'err';
+  }
+  if (group){
+    const span_us = ng*pri_us;
+    if (span_us > gperiod_us){
+      notes.push(`✖ ${ng} pulses span ${span_us.toFixed(1)} µs, which does not fit the ` +
+                 `${gperiod_us.toFixed(0)} µs group period — raise the period or shrink the group`);
+      cls = 'err';
+    }
+  }
+  if (!batch && gate_us < pulse_us){
+    notes.push(`✖ gate ${gate_us.toFixed(3)} µs is narrower than the ${pulse_us.toFixed(3)} µs ` +
+               `pulse it is meant to cover`);
+    cls = 'err';
+  }
+  if (gate_rate > GATE_BURST_RATE_MAX){
+    if (batch || group){
+      notes.push(`✖ ${gate_rate.toFixed(0)} bursts/s is past the measured ceiling of ` +
+                 `${GATE_BURST_RATE_MAX}/s. ` +
+                 (batch ? 'Raise the batch period.'
+                        : 'Raise the group period, or put fewer pulses in each group.'));
+      cls = 'err';
+    } else if (cls !== 'err'){
+      // per-pulse above the one-transfer-per-burst ceiling: the server switches
+      // to gate_stream.py, which packs many burst packets into each USB transfer
+      const n_gate = Math.max(2, Math.round(gate_us*25));
+      const per = Math.max(1, Math.floor(8176/(16 + 4*n_gate)));
+      const xfers = prf/per;
+      if (xfers > 5000){
+        notes.push(`✖ ${xfers.toFixed(0)} USB transfers/s needed (${per} bursts per ` +
+                   `transfer) is above the 5000/s this host is trusted for — use a ` +
+                   `narrower gate or a lower PRF`);
+        cls = 'err';
+      } else {
+        notes.push(`✓ fast path: continuous, one gate per pulse at ${(prf/1000).toFixed(0)} kHz. ` +
+                   `${per} burst packets ride in each USB transfer (${xfers.toFixed(0)} ` +
+                   `transfers/s), stock FPGA. Health counters are a sample (about 1 in 10).`);
+      }
+    }
+  }
+  if (!batch && !group && prf > GATE_BURST_RATE_MAX && cls !== 'err'){
+    const min_us = pulse_us + 1.32;
+    if (gate_us < min_us - 1e-6){
+      if ($('shortgate').checked){
+        notes.push(`⚠ short gate allowed: ${gate_us.toFixed(2)} µs is under pulse + 1.32 µs ` +
+                   `(${min_us.toFixed(2)} µs). The FPGA's transmit filters need that long, so ` +
+                   `the RF pulse will come out cut short or not at all — gate pin only.`);
+        if (cls === 'ok') cls = 'warn';
+      } else {
+        notes.push(`✖ gate ${gate_us.toFixed(2)} µs is under pulse + 1.32 µs (${min_us.toFixed(2)} µs): ` +
+                   `the RF pulse would be cut short or missing. Widen the gate, or tick "Short gate".`);
+        cls = 'err';
+      }
+    }
+  }
+  if (batch && cls !== 'err')
+    notes.push(`✓ ${nb} pulses per gate · ${(nb*gate_rate).toFixed(0)} pulses/s at ` +
+               `${gate_rate.toFixed(0)} gate transitions/s`);
+  if (group && cls !== 'err')
+    notes.push(`✓ ${ng} pulses, ${ng} separate gates, every ${(gperiod_us/1000).toFixed(2)} ms ` +
+               `· pulses fire at ${pri_us.toFixed(2)} µs spacing (${(1e6/pri_us/1000).toFixed(0)} kHz) ` +
+               `but the host only averages ${avg_rate.toFixed(0)} sends/s — the group is ` +
+               `pre-queued into the device FIFO.`);
+  if (cls !== 'err' && !batch && gate_us <= pulse_us*1.001){
+    notes.push('⚠ factor 1 = no padding. The ATR edge leads the RF by the AD9361\'s ' +
+               'uncompensated latency, so the gate will close while RF is still coming ' +
+               'out. Fine for measuring that offset on a scope; hot-switching for a real PA.');
+    cls = 'warn';
+  }
+  if (cls !== 'err' && gate_us/period_us > 0.5){
+    notes.push(`⚠ gate duty ${(gate_us/period_us*100).toFixed(0)}% — PA on for most of the period (thermal)`);
+    if (cls === 'ok') cls = 'warn';
+  }
+  const gain = parseFloat($('gain').value) || 0;
+  if (gain > 0){
+    notes.push(`⚠ gain ${gain} dB. Gate bring-up belongs at 0 dB into a load or ` +
+               `spectrum analyser, with no amplifier connected.`);
+    if (cls === 'ok') cls = 'warn';
+  }
+  n.className = 'gatenote ' + cls;
+  n.textContent = notes.join('\n') || '✓ gate fits the PRI with padding either side';
+}
+$('gate').onchange = () => {
+  // Safety default: gate work runs at 0 dB. Set it once, visibly; the user can
+  // type it back up deliberately.
+  if ($('gate').checked && (parseFloat($('gain').value) || 0) > 0){
+    $('gain').value = 0;
+    setMsg('gate enabled — TX gain set to 0 dB (gate bring-up runs at 0 dB, ' +
+           'no amplifier connected). Change it back only on purpose.', 'warn');
+  }
+  refreshGate();
+};
+['gatefactor','gatewidthin','gatebatch','batchperiod','gategroup','groupperiod','gain']
+  .forEach(id => $(id).oninput = refreshGate);
+['gatemode','gatekind','shortgate'].forEach(id => $(id).onchange = refreshGate);
+
+$('prf').oninput = () => { refreshDerived(); refreshGate(); };
+$('duty').addEventListener('input', refreshGate);
+$('dutyslider').addEventListener('input', refreshGate);
 refreshDerived();
+refreshGate();
 
 /* ---- TX control ---- */
 function params(){
   return {freq_mhz:+$('freq').value, bw_mhz:+$('bw').value, prf_hz:+$('prf').value,
-          duty_pct:+$('duty').value, gain:+$('gain').value, amp:+$('amp').value};
+          duty_pct:+$('duty').value, gain:+$('gain').value, amp:+$('amp').value,
+          gate:$('gate').checked, gate_kind:$('gatekind').value,
+          gate_factor:+$('gatefactor').value,
+          gate_width_us:($('gatemode').value === 'width' ? +$('gatewidthin').value : null),
+          allow_short_gate:$('shortgate').checked,
+          gate_batch:+$('gatebatch').value, batch_period_us:+$('batchperiod').value,
+          gate_group:+$('gategroup').value, group_period_us:+$('groupperiod').value*1000};
 }
 function setMsg(text, cls){ const m = $('msg'); m.textContent = text; m.className = cls||''; }
 async function post(path, body){
@@ -210,6 +453,37 @@ $('probe').onclick = async () => {
   }catch(e){ $('usrpinfo').textContent = 'probe failed'; }
 };
 
+/* ---- live health counters ---- */
+function setCtr(el, val, isError){
+  const box = el.parentElement;
+  if (val == null){ el.textContent = '—'; box.className = 'ctr'; return; }
+  el.textContent = val.toLocaleString();
+  box.className = 'ctr' + (isError ? (val > 0 ? ' bad' : '') : ' neutral');
+}
+function renderHealth(s){
+  const st = s.stats;
+  $('health').className = (s.tx && st) ? 'on' : '';
+  if (!s.tx || !st){ $('healthnote').textContent = ''; return; }
+  setCtr($('c_under'),  st.underflows, true);
+  setCtr($('c_late'),   st.late,       true);
+  setCtr($('c_short'),  st.short,      true);
+  setCtr($('c_resync'), s.resyncs,     true);
+  setCtr($('c_bursts'), st.bursts != null ? st.bursts : null, false);
+
+  const bad = [];
+  if (st.underflows > 0) bad.push(`${st.underflows} underrun(s) — each one cut a gate ` +
+    `pulse short mid-pulse, with RF still present. This is the case that damages a PA.`);
+  if (st.late > 0) bad.push(`${st.late} burst(s) arrived late and were dropped — that ` +
+    `many gate pulses are missing entirely.`);
+  if (st.short > 0) bad.push(`${st.short} partial send(s) — force-terminated so the gate ` +
+    `could not latch high, but those pulses are malformed.`);
+  if (s.resyncs > 0) bad.push(`${s.resyncs} PRI slot(s) skipped to catch up — pulses are ` +
+    `missing even though the error counters read zero.`);
+  const n = $('healthnote');
+  n.className = 'gatenote ' + (bad.length ? 'err' : 'ok');
+  n.textContent = bad.length ? bad.join('\n') : '✓ clean — no underruns, no dropped pulses';
+}
+
 /* ---- status poll ---- */
 async function poll(){
   try{
@@ -224,13 +498,23 @@ async function poll(){
     $('reflash').disabled = !(s.tx || s.starting);
     $('flash').disabled = !!s.starting;
     if (s.tx && s.params){
+      const g = s.gate_info;
       $('txmeta').innerHTML =
         `on air: <b>${s.params.freq_mhz} MHz</b> · BW <b>${s.params.bw_mhz} MHz</b>` +
         ` · PRF <b>${s.params.prf_hz} Hz</b> · duty <b>${s.params.duty_pct}%</b>` +
         ` (pulse ${s.params.pulse_us.toFixed(2)} µs) · gain ${s.params.gain} dB` +
-        (s.sent_s != null ? ` · <b>${s.sent_s.toFixed(0)} s</b> sent` : '') +
-        (s.underflows != null ? ` · underflows <b>${s.underflows}</b>` : '');
+        (s.sent_s != null ? ` · <b>${s.sent_s.toFixed(0)} s</b> of pulses` : '') +
+        (g ? `<br>gate measured: <b>${g.width_us} µs</b> (${g.samps} samp) every ` +
+             `<b>${g.period_us} µs</b> · duty <b>${g.duty_pct}%</b>` +
+             (g.mode === 'batch'
+                ? ` · <b>one gate across ${g.batch} pulses</b>`
+                : g.mode === 'group'
+                ? ` · <b>${g.group} separate gates</b> per group, every ${g.group_period_ms} ms`
+                : g.mode === 'packed'
+                ? ' · <b>one gate per pulse, continuous (packed USB)</b>'
+                : ' · one gate per pulse') : '');
     } else if (!s.starting) $('txmeta').textContent = '';
+    renderHealth(s);
     if (s.detail && (s.tx || s.starting)){
       $('log').textContent = s.detail; $('log').scrollTop = 1e9;
     }
