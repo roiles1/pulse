@@ -151,6 +151,9 @@
         <div class="row" id="rowwidth" style="display:none"><label>Gate width</label>
           <input id="gatewidthin" type="number" value="2" step="0.1" min="0.04">
           <span class="unit">µs</span></div>
+        <div class="row"><label>Gate tail</label>
+          <input id="gatetail" type="number" value="30" step="5" min="0" max="500">
+          <span class="unit">% pulse</span></div>
         <div class="row"><label>Short gate</label>
           <label class="chk"><input id="shortgate" type="checkbox"> allow gate shorter than
             pulse + 1.32 µs (fast path)</label></div>
@@ -288,6 +291,15 @@ function refreshGate(){
     $('rowwidth').style.display  = byWidth ? 'flex' : 'none';
     gate_us = byWidth ? (parseFloat($('gatewidthin').value) || 0)
                       : pulse_us*(parseFloat($('gatefactor').value) || 1);
+    // "Gate tail": extra time at the END of the gate, as a percentage of the pulse
+    // It counts from where the RF ends at the connector, 1.48 us after the
+    // pulse's last sample enters the radio, so the gate is widened to reach that.
+    const tail_us = pulse_us*(parseFloat($('gatetail').value) || 0)/100;
+    if (tail_us > 0){
+      const fast = !group && prf > GATE_BURST_RATE_MAX;
+      const lead_us = fast ? 0 : (gate_us - pulse_us)/2;
+      gate_us = Math.max(gate_us, lead_us + pulse_us + 1.48) + tail_us;
+    }
     period_us = pri_us;
     pad_us = (gate_us - pulse_us)/2;
   }
@@ -406,7 +418,7 @@ $('gate').onchange = () => {
   }
   refreshGate();
 };
-['gatefactor','gatewidthin','gatebatch','batchperiod','gategroup','groupperiod','gain']
+['gatefactor','gatewidthin','gatebatch','batchperiod','gategroup','groupperiod','gain','gatetail']
   .forEach(id => $(id).oninput = refreshGate);
 ['gatemode','gatekind','shortgate'].forEach(id => $(id).onchange = refreshGate);
 
@@ -423,7 +435,7 @@ function params(){
           gate:$('gate').checked, gate_kind:$('gatekind').value,
           gate_factor:+$('gatefactor').value,
           gate_width_us:($('gatemode').value === 'width' ? +$('gatewidthin').value : null),
-          allow_short_gate:$('shortgate').checked,
+          allow_short_gate:$('shortgate').checked, gate_tail_pct:+$('gatetail').value,
           gate_batch:+$('gatebatch').value, batch_period_us:+$('batchperiod').value,
           gate_group:+$('gategroup').value, group_period_us:+$('groupperiod').value*1000};
 }

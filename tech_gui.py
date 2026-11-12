@@ -78,6 +78,7 @@ GATE_SEND_CEILING = 8200
 # burst packets into each USB transfer. 1575 transfers/s is verified (200 kHz,
 # 0.5 us gate); the cap below is a conservative guess, not a measured limit.
 PACKED_MAX_FRAME = 8176
+RF_EXIT_US = 1.48               # gate_stream.RF_EXIT_DELAY
 PACKED_XFERS_MAX = 5000.0
 
 state = {"tx": None, "params": None, "streaming": False}
@@ -209,6 +210,22 @@ def validate(p):
             if not (1.0 <= gf <= 100.0):
                 return None, f"gate_factor {gf} outside 1..100"
             gate_us = pulse_us * gf
+        # optional extension of the END of the gate, as a percentage of the pulse
+        try:
+            tail_pct = float(p.get("gate_tail_pct", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return None, "bad gate_tail_pct"
+        if not (0.0 <= tail_pct <= 500.0):
+            return None, f"gate tail {tail_pct}% outside 0..500"
+        out["gate_base_us"] = gate_us
+        out["gate_tail_us"] = pulse_us * tail_pct / 100.0
+        if out["gate_tail_us"] > 0:
+            # The tail counts from where the RF ends at the connector, which is
+            # RF_EXIT_US after the pulse's last sample enters the radio. Same sum
+            # as gate_stream.py (pulse first) and chirp_tx.py (pulse centered).
+            fast = out["gate_kind"] == "pulse" and out["prf_hz"] > GATE_PRF_CLEAN_MAX
+            lead_us = 0.0 if fast else (gate_us - pulse_us) / 2
+            gate_us = max(gate_us, lead_us + pulse_us + RF_EXIT_US) + out["gate_tail_us"]
         pri_us = 1e6 / out["prf_hz"]
         if gate_us >= pri_us:
             return None, (f"gate {gate_us:.3f} us ({gf:g} x {pulse_us:.3f} us pulse) does "
@@ -282,7 +299,8 @@ def flash_tx(p):
            "--gain", str(params["gain"]),
            "--amp", str(params["amp"])]
     if packed:
-        cmd += ["--gate-width", f"{params['gate_us']}e-6"]
+        cmd += ["--gate-width", f"{params['gate_base_us']}e-6",
+                "--gate-tail", f"{params['gate_tail_us']}e-6"]
         if params.get("allow_short_gate"):
             cmd += ["--allow-short-gate"]
     elif params.get("gate"):
@@ -290,12 +308,14 @@ def flash_tx(p):
             cmd += ["--gate", "--gate-batch", str(params["gate_batch"]),
                     "--batch-period", f"{params['batch_period_us']}e-6"]
         elif params.get("gate_kind") == "group":
-            cmd += ["--gate", "--gate-width", f"{params['gate_us']}e-6",
+            cmd += ["--gate", "--gate-width", f"{params['gate_base_us']}e-6",
+                    "--gate-tail", f"{params['gate_tail_us']}e-6",
                     "--gate-group", str(params["gate_group"]),
                     "--group-period", f"{params['group_period_us']}e-6"]
         else:
             # pass the width explicitly so the GUI and chirp_tx cannot disagree
-            cmd += ["--gate", "--gate-width", f"{params['gate_us']}e-6"]
+            cmd += ["--gate", "--gate-width", f"{params['gate_base_us']}e-6",
+                    "--gate-tail", f"{params['gate_tail_us']}e-6"]
     log = open(TX_LOG, "w")
     state["tx"] = subprocess.Popen(cmd, cwd=HERE, stdout=log, stderr=log)
     state["params"] = params

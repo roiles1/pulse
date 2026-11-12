@@ -63,6 +63,13 @@ DUTY_MIN, DUTY_MAX = 0.01, 0.10
 
 FP_GPIO_BANK = "FP0"
 FP_GPIO_LINES = 0xFF        # 8 front-panel lines on the b2xxmini (bits 0..7)
+# How long after the gate pin rises the RF shows up at the TX connector when the
+# pulse is the first thing in the burst: 1.32 us in the FPGA plus the radio
+# chip's transmit delay. From ONE scope reading (gate vs power detector,
+# 2026-11-12) combined with the self-receive capture; it includes that
+# detector's response time. The RF also ENDS this long after the pulse's last
+# sample goes in, so a gate tail has to be counted from there.
+RF_EXIT_DELAY = 1.48e-6
 GATE_START_LEAD = 0.2       # s of head start for the first timed burst
 SEND_TIMEOUT = 0.5          # generous, so send() blocks rather than returning a
                             # partial burst (a partial burst never gets its
@@ -109,6 +116,9 @@ def parse_args():
     p.add_argument("--gate-width", type=float, default=None,
                    help="gate width directly, in seconds (e.g. 2e-6). Overrides "
                         "--gate-factor. Must be >= the pulse and < the PRI.")
+    p.add_argument("--gate-tail", type=float, default=0.0,
+                   help="keep each per-pulse gate high this long after the RF pulse has "
+                        "ended at the connector, s (only the falling edge moves)")
     p.add_argument("--gate-bit", type=int, default=0,
                    help="which FP0 line to gate on (0 = GPIO_0 = header pin 2)")
     p.add_argument("--gate-batch", type=int, default=1,
@@ -255,15 +265,20 @@ def validate_gate(a, pulse_len):
             sys.exit(f"--gate-factor {a.gate_factor} is below 1, which would make the "
                      f"gate narrower than the pulse it is supposed to cover")
         gate_w = pulse_len * a.gate_factor
+    total = gate_w                           # what the pin actually stays high for
+    if a.gate_tail > 0:
+        lead_t = (gate_w - pulse_len) / 2
+        total = max(gate_w, lead_t + pulse_len + RF_EXIT_DELAY) + a.gate_tail
     if a.gate_group > 1:
-        return validate_group_gate(a, pulse_len, gate_w)
+        validate_group_gate(a, pulse_len, total)
+        return gate_w
     pri = 1.0 / a.prf
-    if gate_w >= pri:
-        sys.exit(f"gate {gate_w*1e6:.3f} us does not fit the {pri*1e6:.3f} us PRI at "
+    if total >= pri:
+        sys.exit(f"gate {total*1e6:.3f} us does not fit the {pri*1e6:.3f} us PRI at "
                  f"PRF {a.prf:.0f} Hz. Use --gate-width under {pri*1e6:.3f} us, or "
                  f"--gate-factor under {pri/pulse_len:.2f}, or lower --prf.")
-    if gate_w > 0.5 * pri:
-        print(f"[gate] WARNING: gate duty is {gate_w/pri*100:.1f} % — the PA is on for "
+    if total > 0.5 * pri:
+        print(f"[gate] WARNING: gate duty is {total/pri*100:.1f} % — the PA is on for "
               f"most of the PRI, which may not be what you want thermally")
     return gate_w
 
@@ -305,8 +320,9 @@ def park_pa_gate(usrp, bit):
               f"treat the PA as live until you have measured the pin")
 
 
-def make_gate_burst(rate, bw, pulse_len, gate_w, amp):
-    """One burst: the chirp centered in a zero-padded window gate_w seconds long.
+def make_gate_burst(rate, bw, pulse_len, gate_w, amp, tail=0.0):
+    """One burst: the chirp centered in a zero-padded window gate_w seconds long,
+    plus `tail` seconds of zeros appended so the gate falls that much later.
     ATR_TX is high for the whole burst, padding included, which is what gives the
     PA settling time ahead of the RF and keeps the gate up until the RF tail has
     drained."""
@@ -319,8 +335,12 @@ def make_gate_burst(rate, bw, pulse_len, gate_w, amp):
     k = bw / dur
     phase = 2 * np.pi * (-bw / 2 * t + 0.5 * k * t * t)
 
-    burst = np.zeros(n_gate, np.complex64)
     lead = (n_gate - n_pulse) // 2
+    if tail > 0:
+        # count the tail from where the RF ends at the connector (see RF_EXIT_DELAY)
+        n_gate = (max(n_gate, lead + n_pulse + int(round(rate * RF_EXIT_DELAY)))
+                  + int(round(rate * tail)))
+    burst = np.zeros(n_gate, np.complex64)
     burst[lead:lead + n_pulse] = (amp * np.exp(1j * phase)).astype(np.complex64)
     return burst.reshape(1, -1), n_pulse, n_gate, lead
 
@@ -371,7 +391,7 @@ def run_gated(usrp, streamer, a, pulse_len, gate_w, actual_rate):
         n_period = int(round(actual_rate * a.batch_period))
     else:
         burst, n_pulse, n_gate, lead = make_gate_burst(
-            actual_rate, a.chirp_bw, pulse_len, gate_w, a.amp)
+            actual_rate, a.chirp_bw, pulse_len, gate_w, a.amp, a.gate_tail)
         n_intra = n_period = int(round(actual_rate / a.prf))
     if n_gate > n_period:
         sys.exit(f"gate burst ({n_gate} samp) longer than its period ({n_period} samp)")

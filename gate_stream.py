@@ -73,6 +73,13 @@ LIBUSB_TRANSFER_TYPE_BULK = 2
 # at least pulse + 1.32 us or the RF is cut short (gate 38 samples: 0.2 us of RF
 # left; gate 30 samples: no RF at all).
 FPGA_TX_PIPE = 1.32e-6
+# How long after the gate pin rises the RF shows up at the TX connector when the
+# pulse is the first thing in the burst: 1.32 us in the FPGA plus the radio
+# chip's transmit delay. From ONE scope reading (gate vs power detector,
+# 2026-11-12) combined with the self-receive capture; it includes that
+# detector's response time. The RF also ENDS this long after the pulse's last
+# sample goes in, so a gate tail has to be counted from there.
+RF_EXIT_DELAY = 1.48e-6
 # event codes from new_tx_control.v
 EV_ACK, EV_UNDERRUN, EV_SEQ, EV_LATE, EV_UNDERRUN_PKT, EV_SEQ_BURST = 1, 2, 4, 8, 16, 32
 
@@ -254,6 +261,10 @@ def main():
     p.add_argument("--gate-width", type=float, default=None,
                    help="gate width, s (default: pulse + 1.32 us, the shortest gate "
                         "that still lets the whole pulse out)")
+    p.add_argument("--gate-tail", type=float, default=0.0,
+                   help="keep the gate high this long after the RF pulse has ended at "
+                        "the connector, s. Widens the gate to pulse + 1.48 us first if "
+                        "it is shorter, so the whole pulse gets out.")
     p.add_argument("--frame-bytes", type=int, default=MAX_FRAME,
                    help="largest USB transfer to build, bytes")
     p.add_argument("--allow-short-gate", action="store_true",
@@ -272,6 +283,11 @@ def main():
     n_p = max(2, int(round(a.rate * a.pulse_len)))
     min_gate = (n_p + int(round(a.rate * FPGA_TX_PIPE))) / a.rate
     gate_w = a.gate_width if a.gate_width is not None else min_gate
+    if a.gate_tail > 0:
+        # Count the tail from where the RF ENDS at the connector. Just making the
+        # burst longer is not enough: the RF trails the gate by RF_EXIT_DELAY and
+        # is cut when the gate closes, so extra time shows up before the RF.
+        gate_w = max(gate_w, n_p / a.rate + RF_EXIT_DELAY) + a.gate_tail
     if gate_w < a.pulse_len:
         sys.exit(f"gate {gate_w*1e6:.3f} us is narrower than the {a.pulse_len*1e6:.3f} us pulse")
     if gate_w < min_gate - 1e-9:

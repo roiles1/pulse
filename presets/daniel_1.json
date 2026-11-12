@@ -1,0 +1,10 @@
+{
+  "name": "daniel_1",
+  "saved": "2026-11-12",
+  "note": "5 us RF pulse, gate kept high 30% of the pulse after the RF ends. Confirmed good on the scope.",
+  "flash": {"freq_mhz": 2000, "bw_mhz": 20, "prf_hz": 20000, "duty_pct": 10, "gain": 85, "amp": 0.7,
+            "gate": true, "gate_kind": "pulse", "gate_width_us": 5, "allow_short_gate": true,
+            "gate_tail_pct": 30},
+  "result": {"pulse_us": 5.0, "period_us": 50.0, "gate_us": 8.0, "gate_lead_before_rf_us": 1.5,
+             "gate_tail_after_rf_us": 1.5}
+}
