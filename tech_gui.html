@@ -104,23 +104,31 @@
     <div class="row"><label>Carrier</label>
       <input id="freq" type="number" value="2000" step="0.1" min="70" max="6000">
       <span class="unit">MHz</span></div>
+    <div class="row"><label>LFM profile</label>
+      <select id="lfm">
+        <option value="up">rising frequency (up-chirp)</option>
+        <option value="down">falling frequency (down-chirp)</option>
+        <option value="const">constant frequency (no sweep)</option>
+      </select></div>
     <div class="row"><label>Chirp bandwidth</label>
       <input id="bw" type="number" value="20" step="0.5" min="0" max="20">
       <span class="unit">MHz</span></div>
-    <div class="row"><label>PRF</label>
-      <input id="prf" type="number" value="1000" step="1" min="1" max="333000">
-      <span class="unit">Hz</span></div>
-    <div class="derived" style="margin:-4px 0 4px">range 1 Hz … 333 kHz</div>
+    <div class="row"><label>Pulse width</label>
+      <input id="pulse" type="number" value="5" step="0.04" min="0.3" max="50">
+      <span class="unit">µs</span></div>
+    <div class="derived" style="margin:-4px 0 4px">0.3 … 50 µs (hard limit)</div>
     <div class="row"><label>Duty cycle</label>
-      <input id="duty" type="number" value="3" step="any" min="0.001" max="95">
+      <input id="duty" type="number" value="10" step="any" min="0.1" max="10">
       <span class="unit">%</span></div>
     <div class="dutywrap">
-      <input id="dutyslider" type="range" min="0" max="1000" value="620">
-      <div class="dutyscale"><span>0.01%</span><span>0.1%</span><span>1%</span>
-        <span>10%</span><span>95%</span></div>
+      <input id="dutyslider" type="range" min="0" max="1000" value="1000">
+      <div class="dutyscale"><span>0.1%</span><span>0.3%</span><span>1%</span>
+        <span>3%</span><span>10% (max)</span></div>
     </div>
-    <div class="derived">pulse length = <b id="pulselen">30.00</b> µs
-      &nbsp;·&nbsp; <span id="dutyzone" class="zone std">validated range (1–10%)</span></div>
+    <input id="prf" type="hidden" value="20000">
+    <div class="derived">PRF (calculated) = <b id="prfout">—</b> Hz &nbsp;·&nbsp; period
+      <b id="priout">—</b> µs &nbsp;·&nbsp; pulse sent <b id="pulselen">—</b> µs
+      (40 ns steps) &nbsp;·&nbsp; duty sent <b id="dutyout">—</b>%</div>
     <div class="row"><label>TX gain</label>
       <input id="gain" type="number" value="80" step="0.25" min="0" max="89.75">
       <span class="unit">dB</span></div>
@@ -184,6 +192,35 @@
       <div id="gatenote" class="gatenote"></div>
     </div>
 
+    <div class="gatehdr">PA gate from the Pi (pin 13)</div>
+    <div class="row"><label>Gate from the Pi</label>
+      <label class="chk"><input id="pigate" type="checkbox"> Pi pin 13 makes the gate;
+        USRP GPIO_0 → Pi pin 11 is only the trigger</label></div>
+    <div id="pibox" style="display:none">
+      <div class="row"><label>Lead</label>
+        <input id="pilead" type="number" value="30" step="5" min="0" max="500">
+        <span class="unit">% pulse, PA on before RF</span></div>
+      <div class="row"><label>Tail</label>
+        <input id="pitail" type="number" value="30" step="5" min="0" max="500">
+        <span class="unit">% pulse, PA on after RF</span></div>
+      <div class="row"><label>PA turn-on delay</label>
+        <input id="pion" type="number" value="2.0" step="0.1" min="0" max="20">
+        <span class="unit">µs (datasheet Td 2.0)</span></div>
+      <div class="row"><label>PA turn-off delay</label>
+        <input id="pioff" type="number" value="0" step="0.1" min="0" max="20">
+        <span class="unit">µs (unknown; 0 = safe)</span></div>
+      <div class="row"><label>Calibration</label>
+        <input id="pical" type="number" value="1.48" step="0.01" min="0" max="20">
+        <span class="unit">µs, USRP pin → RF out</span></div>
+      <div class="derived">leading zeros <b id="pizeros">—</b> µs · USRP burst (GPIO_0 high)
+        <b id="piburst">—</b> µs · period <b id="piperiod">—</b> µs</div>
+      <div class="derived">Pi gate <b id="pigatew">—</b> µs, from <b id="pirise">—</b> to
+        <b id="pifall">—</b> µs after GPIO_0 rises · gate duty <b id="piduty">—</b>%</div>
+      <div class="derived">RF expected <b id="pirf">—</b> µs after GPIO_0 rises, pulse
+        <b id="pipulse">—</b> µs</div>
+      <div id="pinote" class="gatenote"></div>
+    </div>
+
     <div class="btns">
       <button id="flash" class="primary">⚡ Flash &amp; Transmit</button>
       <button id="reflash" class="reflash" disabled>🔁 Update &amp; Re-flash</button>
@@ -228,7 +265,8 @@
 </main>
 <script>
 const $ = id => document.getElementById(id);
-const DUTY_MIN = 0.01, DUTY_MAX = 95;
+const DUTY_MIN = 0.1, DUTY_MAX = 10;        // hard limits (client)
+const PULSE_MIN = 0.3, PULSE_MAX = 50;      // µs, hard limits (client)
 
 /* ---- duty slider (log scale) <-> number ---- */
 function sliderToDuty(v){
@@ -238,18 +276,28 @@ function dutyToSlider(d){
   return Math.round(1000 * Math.log(d/DUTY_MIN) / Math.log(DUTY_MAX/DUTY_MIN));
 }
 function fmtDuty(d){ return d >= 1 ? d.toFixed(2) : d.toPrecision(3); }
+function clampInputs(){
+  // never allow more than 50 µs or more than 10 % — clamp what was typed
+  let pw = parseFloat($('pulse').value), d = parseFloat($('duty').value);
+  if (pw > PULSE_MAX) $('pulse').value = PULSE_MAX;
+  if (d > DUTY_MAX) $('duty').value = DUTY_MAX;
+}
 function refreshDerived(){
-  const duty = parseFloat($('duty').value) || 0;
-  const prf = parseFloat($('prf').value) || 1;
-  const pl = duty/100/prf*1e6;
-  $('pulselen').textContent = pl >= 100 ? pl.toFixed(1) : pl.toFixed(2);
-  const z = $('dutyzone');
-  if (duty >= 1 && duty <= 10){
-    z.className = 'zone std'; z.textContent = 'validated range (1–10%)';
-  } else {
-    z.className = 'zone ext';
-    z.textContent = 'EXTENDED — outside validated 1–10%';
-  }
+  clampInputs();
+  const pw = Math.min(PULSE_MAX, Math.max(PULSE_MIN, parseFloat($('pulse').value) || PULSE_MIN));
+  const duty = Math.min(DUTY_MAX, Math.max(DUTY_MIN, parseFloat($('duty').value) || DUTY_MIN));
+  // same sums as the server: pulse in whole 25 MS/s samples, then the shortest
+  // whole-sample period that keeps the duty at or under the request
+  let n_p = Math.max(2, Math.round(pw*25));
+  if (n_p/25 > PULSE_MAX) n_p -= 1;
+  const n_pri = Math.ceil(n_p*100/duty - 1e-9);
+  const prf = 25e6/n_pri;
+  $('prf').value = prf;                 // the gate blocks below read this
+  $('prfout').textContent = prf >= 1000 ? prf.toFixed(1) : prf.toFixed(3);
+  $('priout').textContent = (n_pri/25).toFixed(2);
+  $('pulselen').textContent = (n_p/25).toFixed(2);
+  $('dutyout').textContent = (n_p/n_pri*100).toFixed(3);
+  $('bw').disabled = $('lfm').value === 'const';
 }
 $('dutyslider').oninput = () => {
   $('duty').value = fmtDuty(sliderToDuty(+$('dutyslider').value));
@@ -260,6 +308,7 @@ $('duty').oninput = () => {
   if (d > 0) $('dutyslider').value = dutyToSlider(Math.min(DUTY_MAX, Math.max(DUTY_MIN, d)));
   refreshDerived();
 };
+$('lfm').onchange = refreshDerived;
 /* ---- PA gate ---- */
 const GATE_BURST_RATE_MAX = 9000;  // measured on this Pi; see CLAUDE.md
 function refreshGate(){
@@ -274,7 +323,7 @@ function refreshGate(){
   $('pulsegate').style.display = batch ? 'none' : 'block';
   $('groupgate').style.display = group ? 'block' : 'none';
   $('batchgate').style.display = batch ? 'block' : 'none';
-  const pulse_us = duty/100/prf*1e6;
+  const pulse_us = parseFloat($('pulselen').textContent) || duty/100/prf*1e6;
   const pri_us   = 1e6/prf;                  // spacing between pulses
 
   let gate_us, period_us, pad_us, nb = 0, ng = 0, gperiod_us = 0, avg_rate = 0;
@@ -354,9 +403,9 @@ function refreshGate(){
       const n_gate = Math.max(2, Math.round(gate_us*25));
       const per = Math.max(1, Math.floor(8176/(16 + 4*n_gate)));
       const xfers = prf/per;
-      if (xfers > 5000){
+      if (xfers > 12000){
         notes.push(`✖ ${xfers.toFixed(0)} USB transfers/s needed (${per} bursts per ` +
-                   `transfer) is above the 5000/s this host is trusted for — use a ` +
+                   `transfer) is above the 12000/s this host is trusted for — use a ` +
                    `narrower gate or a lower PRF`);
         cls = 'err';
       } else {
@@ -422,22 +471,100 @@ $('gate').onchange = () => {
   .forEach(id => $(id).oninput = refreshGate);
 ['gatemode','gatekind','shortgate'].forEach(id => $(id).onchange = refreshGate);
 
-$('prf').oninput = () => { refreshDerived(); refreshGate(); };
-$('duty').addEventListener('input', refreshGate);
-$('dutyslider').addEventListener('input', refreshGate);
+/* ---- PA gate from the Pi (pi_gate.py) — same sums as tech_gui.validate_pi_gate ---- */
+function refreshPi(){
+  const on = $('pigate').checked;
+  $('pibox').style.display = on ? 'block' : 'none';
+  if (!on){ $('pinote').textContent = ''; return; }
+  const prf = parseFloat($('prf').value) || 1;
+  const n_p = Math.round(parseFloat($('pulselen').textContent)*25) || 2;   // sent pulse
+  const pulse = n_p/25;                                  // µs actually sent (25 MS/s)
+  const lead = pulse*(parseFloat($('pilead').value) || 0)/100;
+  const tail = pulse*(parseFloat($('pitail').value) || 0)/100;
+  const ton = parseFloat($('pion').value) || 0, toff = parseFloat($('pioff').value) || 0;
+  const cal = parseFloat($('pical').value) || 0;
+  const n_z = Math.max(0, Math.ceil((lead + ton - cal + 0.08)*25 - 1e-6));
+  const zeros = n_z/25, n_burst = n_z + n_p + 33, burst = n_burst/25;
+  const pri = Math.round(25e6/prf)/25;
+  const rf = zeros + cal, rise = rf - lead - ton, fall = rf + pulse + tail - toff;
+  $('pizeros').textContent = zeros.toFixed(2);
+  $('piburst').textContent = burst.toFixed(2);
+  $('piperiod').textContent = pri.toFixed(2);
+  $('pigatew').textContent = (fall - rise).toFixed(3);
+  $('pirise').textContent = rise.toFixed(3);
+  $('pifall').textContent = fall.toFixed(3);
+  $('piduty').textContent = ((fall - rise)/pri*100).toFixed(1);
+  $('pirf').textContent = rf.toFixed(3);
+  $('pipulse').textContent = pulse.toFixed(2);
+  const notes = []; let cls = 'ok';
+  const err = t => { notes.push('✖ ' + t); cls = 'err'; };
+  if (prf < 1000) err('Pi gate needs PRF ≥ 1000 Hz (packed USB path, tested 2–333 kHz)');
+  if (fall <= rise) err('gate would end before it starts (PA turn-off too large?)');
+  if (prf/Math.max(1, Math.floor(8176/(16 + 4*n_burst))) > 12000)
+    err('more than 12000 USB transfers/s needed — lower the duty');
+  if (16 + 4*n_burst > 8176) err(`USRP burst ${burst.toFixed(2)} µs does not fit one USB packet ` +
+                                 `(max about 81.6 µs). Lower the lead or the pulse.`);
+  if (burst > pri - 0.1) err(`USRP burst ${burst.toFixed(2)} µs leaves GPIO_0 low under 0.1 µs ` +
+                             `in the ${pri.toFixed(2)} µs period — the Pi cannot see the next edge`);
+  if (fall + 0.05 >= pri) err(`gate ends ${fall.toFixed(2)} µs after the trigger, past the next ` +
+                              `trigger at ${pri.toFixed(2)} µs. Lower the tail or the PRF.`);
+  if (cls !== 'err'){
+    notes.push(`✓ PA on from ${lead.toFixed(3)} µs before to ${tail.toFixed(3)} µs after the RF ` +
+               `(gate leads the RF by ${(rf - rise).toFixed(3)} µs = PA turn-on + lead)`);
+    if (prf < 2000){ notes.push('⚠ below 2 kHz is untested'); cls = 'warn'; }
+    const xf = prf/Math.max(1, Math.floor(8176/(16 + 4*n_burst)));
+    if (xf > 5000){
+      notes.push(`⚠ ${xf.toFixed(0)} USB transfers/s — above the 5000/s soak-tested so far; ` +
+                 `watch the gap counter`);
+      cls = 'warn';
+    }
+    if ((fall - rise)/pri > 0.5){
+      notes.push(`⚠ gate duty ${((fall - rise)/pri*100).toFixed(0)}% — PA on for most of the period`);
+      cls = 'warn';
+    }
+    notes.push(`RF position uses the ${cal} µs calibration (one scope reading so far) — ` +
+               `confirm gate vs RF with the detector before connecting a PA.`);
+  }
+  const n = $('pinote');
+  n.className = 'gatenote ' + cls;
+  n.textContent = notes.join('\n');
+}
+$('pigate').onchange = () => {
+  if ($('pigate').checked){
+    $('gate').checked = false; refreshGate();       // one gate source at a time
+    if ((parseFloat($('gain').value) || 0) > 0){
+      $('gain').value = 0;
+      setMsg('Pi gate enabled — TX gain set to 0 dB (gate bring-up runs at 0 dB, ' +
+             'no amplifier connected). Change it back only on purpose.', 'warn');
+    }
+  }
+  refreshPi();
+};
+$('gate').addEventListener('change', () => {
+  if ($('gate').checked){ $('pigate').checked = false; refreshPi(); }
+});
+['pilead','pitail','pion','pioff','pical'].forEach(id => $(id).oninput = refreshPi);
+
+$('pulse').oninput = () => { refreshDerived(); refreshGate(); refreshPi(); };
+$('duty').addEventListener('input', () => { refreshGate(); refreshPi(); });
+$('dutyslider').addEventListener('input', () => { refreshGate(); refreshPi(); });
 refreshDerived();
 refreshGate();
+refreshPi();
 
 /* ---- TX control ---- */
 function params(){
-  return {freq_mhz:+$('freq').value, bw_mhz:+$('bw').value, prf_hz:+$('prf').value,
-          duty_pct:+$('duty').value, gain:+$('gain').value, amp:+$('amp').value,
+  return {freq_mhz:+$('freq').value, bw_mhz:+$('bw').value, pulse_us:+$('pulse').value,
+          duty_pct:+$('duty').value, chirp_dir:$('lfm').value, gain:+$('gain').value, amp:+$('amp').value,
           gate:$('gate').checked, gate_kind:$('gatekind').value,
           gate_factor:+$('gatefactor').value,
           gate_width_us:($('gatemode').value === 'width' ? +$('gatewidthin').value : null),
           allow_short_gate:$('shortgate').checked, gate_tail_pct:+$('gatetail').value,
           gate_batch:+$('gatebatch').value, batch_period_us:+$('batchperiod').value,
-          gate_group:+$('gategroup').value, group_period_us:+$('groupperiod').value*1000};
+          gate_group:+$('gategroup').value, group_period_us:+$('groupperiod').value*1000,
+          pi_gate:$('pigate').checked, pi_lead_pct:+$('pilead').value,
+          pi_tail_pct:+$('pitail').value, pi_pa_on_us:+$('pion').value,
+          pi_pa_off_us:+$('pioff').value, pi_cal_us:+$('pical').value};
 }
 function setMsg(text, cls){ const m = $('msg'); m.textContent = text; m.className = cls||''; }
 async function post(path, body){
@@ -503,6 +630,9 @@ async function poll(){
     const b = $('statebadge');
     if (s.tx){ b.textContent = 'TRANSMITTING'; b.className = 'tx'; }
     else if (s.starting){ b.textContent = 'FLASHING…'; b.className = 'starting'; }
+    else if (s.pi_error){
+      b.textContent = 'ERROR'; b.className = 'err'; setMsg(s.pi_error,'err');
+    }
     else if ((s.detail||'').startsWith('transmitter stopped')){
       b.textContent = 'ERROR'; b.className = 'err'; setMsg(s.detail,'err');
     } else { b.textContent = 'IDLE'; b.className = ''; }
@@ -512,8 +642,10 @@ async function poll(){
     if (s.tx && s.params){
       const g = s.gate_info;
       $('txmeta').innerHTML =
-        `on air: <b>${s.params.freq_mhz} MHz</b> · BW <b>${s.params.bw_mhz} MHz</b>` +
-        ` · PRF <b>${s.params.prf_hz} Hz</b> · duty <b>${s.params.duty_pct}%</b>` +
+        `on air: <b>${s.params.freq_mhz} MHz</b> · ` +
+        ({up:'up-chirp', down:'down-chirp', const:'constant freq'}[s.params.chirp_dir] || '') +
+        (s.params.chirp_dir === 'const' ? '' : ` <b>${s.params.bw_mhz} MHz</b>`) +
+        ` · PRF <b>${s.params.prf_hz.toFixed(1)} Hz</b> · duty <b>${s.params.duty_pct.toFixed(3)}%</b>` +
         ` (pulse ${s.params.pulse_us.toFixed(2)} µs) · gain ${s.params.gain} dB` +
         (s.sent_s != null ? ` · <b>${s.sent_s.toFixed(0)} s</b> of pulses` : '') +
         (g ? `<br>gate measured: <b>${g.width_us} µs</b> (${g.samps} samp) every ` +
@@ -524,7 +656,13 @@ async function poll(){
                 ? ` · <b>${g.group} separate gates</b> per group, every ${g.group_period_ms} ms`
                 : g.mode === 'packed'
                 ? ' · <b>one gate per pulse, continuous (packed USB)</b>'
-                : ' · one gate per pulse') : '');
+                : ' · one gate per pulse') : '') +
+        (s.params.pi_gate
+          ? `<br>Pi gate (pin 13): <b>${s.params.gate_us.toFixed(3)} µs</b>, zeros ` +
+            `${s.params.zeros_us.toFixed(2)} µs` +
+            (s.pi ? ` · triggers <b>${s.pi.triggers}</b> · gates <b>${s.pi.gates}</b>` +
+                    ` · gaps <b>${s.pi.gaps}</b>` : ' · starting…')
+          : '');
     } else if (!s.starting) $('txmeta').textContent = '';
     renderHealth(s);
     if (s.detail && (s.tx || s.starting)){

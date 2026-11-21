@@ -58,6 +58,9 @@ FE_IDLE_OFF = 0x48              # STATE_RX1_OFF: TX driver amp off, TRX port not
 FE_TX_ON = 0xE1                 # STATE_TX1_TXRX: TX driver amp on, TRX port on TX
 MAX_FRAME = 8176                # UHD's default send_frame_size for B200
 START_LEAD = 0.3                # s of head start for the first burst
+# Client hard limits (2026-11-21): never exceeded, no override.
+HARD_PULSE_MAX_US = 50.0
+HARD_DUTY_MAX = 0.10
 SKIP_BELOW = 0.001              # s. Skip slots only when the queue is nearly dry
 SKIP_TO = 0.005                 # s of lead to restore when we do skip
 QUEUE_XFERS = 48                # USB transfers kept in flight inside the kernel.
@@ -232,19 +235,20 @@ class Usb:
         self.lib.libusb_close(self.h)
 
 
-def burst_payload(rate, bw, pulse_len, gate_w, amp):
-    """Samples for one burst: the same LFM upchirp as chirp_tx.py at the START of
-    the gate window, then zeros. The zeros are what push the pulse through the
+def burst_payload(rate, bw, pulse_len, gate_w, amp, n_zeros=0):
+    """Samples for one burst: n_zeros leading zeros (they make GPIO_0 rise that much
+    earlier before the RF, so the Pi has time to open the PA gate ahead of it), the
+    same LFM upchirp as chirp_tx.py, then zeros. The zeros are what push the pulse through the
     FPGA's transmit filters before the burst ends (see FPGA_TX_PIPE). Returned
     as sc16 words (I in the high 16 bits, Q in the low 16)."""
     n_pulse = max(2, int(round(rate * pulse_len)))
-    n_gate = max(n_pulse, int(round(rate * gate_w)))
+    n_gate = max(n_zeros + n_pulse, int(round(rate * gate_w)))
     t = np.arange(n_pulse) / rate
     k = bw / (n_pulse / rate)
     phase = 2 * np.pi * (-bw / 2 * t + 0.5 * k * t * t)
     iq = np.zeros(n_gate, np.complex128)
-    lead = 0
-    iq[:n_pulse] = amp * np.exp(1j * phase)
+    lead = n_zeros
+    iq[lead:lead + n_pulse] = amp * np.exp(1j * phase)
     i = np.round(iq.real * 32767).astype(np.int16).astype(np.uint16).astype(np.uint32)
     q = np.round(iq.imag * 32767).astype(np.int16).astype(np.uint16).astype(np.uint32)
     return (i << 16) | q, n_pulse, n_gate, lead
@@ -256,6 +260,8 @@ def main():
     p.add_argument("--freq", type=float, default=1e9, help="carrier, Hz")
     p.add_argument("--rate", type=float, default=25e6, help="TX sample rate, Hz")
     p.add_argument("--chirp-bw", type=float, default=20e6, help="LFM sweep, Hz (0 = CW pulse)")
+    p.add_argument("--chirp-dir", choices=("up", "down"), default="up",
+                   help="LFM sweep direction (--chirp-bw 0 = constant frequency)")
     p.add_argument("--prf", type=float, default=200000.0, help="pulse AND gate rate, Hz")
     p.add_argument("--pulse-len", type=float, default=0.5e-6, help="RF pulse length, s")
     p.add_argument("--gate-width", type=float, default=None,
@@ -265,6 +271,10 @@ def main():
                    help="keep the gate high this long after the RF pulse has ended at "
                         "the connector, s. Widens the gate to pulse + 1.48 us first if "
                         "it is shorter, so the whole pulse gets out.")
+    p.add_argument("--zeros-us", type=float, default=0.0,
+                   help="leading zeros at the start of every burst, us. GPIO_0 then "
+                        "rises this much earlier before the RF (for the Pi PA gate, "
+                        "pi_gate.py --zeros-us). Rounded to whole samples.")
     p.add_argument("--frame-bytes", type=int, default=MAX_FRAME,
                    help="largest USB transfer to build, bytes")
     p.add_argument("--allow-short-gate", action="store_true",
@@ -281,17 +291,25 @@ def main():
 
     # compare in whole samples, the way the radio will actually see it
     n_p = max(2, int(round(a.rate * a.pulse_len)))
-    min_gate = (n_p + int(round(a.rate * FPGA_TX_PIPE))) / a.rate
+    n_z = max(0, int(round(a.rate * a.zeros_us * 1e-6)))
+    n_pri = int(round(a.rate / a.prf))
+    if n_p / a.rate * 1e6 > HARD_PULSE_MAX_US * (1 + 1e-9):
+        sys.exit(f"pulse {n_p/a.rate*1e6:.2f} us is over the hard limit of {HARD_PULSE_MAX_US:.0f} us")
+    if n_p > HARD_DUTY_MAX * n_pri * (1 + 1e-9):
+        sys.exit(f"duty {n_p/n_pri*100:.3f}% (whole samples) is over the hard limit of "
+                 f"{HARD_DUTY_MAX*100:.0f}%. Lower the duty or the PRF.")
+    min_gate = (n_z + n_p + int(round(a.rate * FPGA_TX_PIPE))) / a.rate
     gate_w = a.gate_width if a.gate_width is not None else min_gate
     if a.gate_tail > 0:
         # Count the tail from where the RF ENDS at the connector. Just making the
         # burst longer is not enough: the RF trails the gate by RF_EXIT_DELAY and
         # is cut when the gate closes, so extra time shows up before the RF.
-        gate_w = max(gate_w, n_p / a.rate + RF_EXIT_DELAY) + a.gate_tail
+        gate_w = max(gate_w, (n_z + n_p) / a.rate + RF_EXIT_DELAY) + a.gate_tail
     if gate_w < a.pulse_len:
         sys.exit(f"gate {gate_w*1e6:.3f} us is narrower than the {a.pulse_len*1e6:.3f} us pulse")
     if gate_w < min_gate - 1e-9:
-        msg = (f"gate {gate_w*1e6:.2f} us is shorter than pulse + {FPGA_TX_PIPE*1e6:.2f} us "
+        msg = (f"gate {gate_w*1e6:.2f} us is shorter than zeros + pulse + "
+               f"{FPGA_TX_PIPE*1e6:.2f} us "
                f"= {min_gate*1e6:.2f} us. The pulse cannot get through the FPGA's transmit "
                f"filters before the burst ends, so the RF comes out cut short or not at all.")
         if not a.allow_short_gate:
@@ -314,7 +332,8 @@ def main():
     if not running[0]:
         return
 
-    payload, n_pulse, n_gate, lead = burst_payload(rate, a.chirp_bw, a.pulse_len, gate_w, a.amp)
+    sweep = -a.chirp_bw if a.chirp_dir == "down" else a.chirp_bw   # -BW sweeps down
+    payload, n_pulse, n_gate, lead = burst_payload(rate, sweep, a.pulse_len, gate_w, a.amp, n_z)
     ticks_per_samp = int(round(mcr / rate))
     pri_ticks = int(round(rate / a.prf)) * ticks_per_samp     # whole samples per period
     pri = pri_ticks / mcr
@@ -327,14 +346,20 @@ def main():
         per_xfer = max(1, per_xfer - 1)
     xfer_bytes = per_xfer * pkt_bytes
 
+    lo_f, hi_f = (a.freq - a.chirp_bw / 2) / 1e6, (a.freq + a.chirp_bw / 2) / 1e6
     mod = ("CW pulse (no sweep)" if a.chirp_bw == 0 else
-           f"upchirp {a.chirp_bw/1e6:.1f} MHz "
-           f"({(a.freq-a.chirp_bw/2)/1e6:.1f} -> {(a.freq+a.chirp_bw/2)/1e6:.1f} MHz)")
+           f"downchirp {a.chirp_bw/1e6:.1f} MHz ({hi_f:.1f} -> {lo_f:.1f} MHz)"
+           if a.chirp_dir == "down" else
+           f"upchirp {a.chirp_bw/1e6:.1f} MHz ({lo_f:.1f} -> {hi_f:.1f} MHz)")
     print(f"[tx] PRF {1/pri:.1f} Hz | pulse {n_pulse/rate*1e6:.2f} us ({n_pulse} samp) "
           f"| duty {n_pulse/rate/pri*100:.2f}% | {mod}")
     print(f"[gate] width {n_gate/rate*1e6:.2f} us ({n_gate} samp) | period {pri*1e6:.2f} us "
           f"| gate duty {n_gate/rate/pri*100:.2f}% | pad {lead/rate*1e6:.2f} us lead / "
           f"{(n_gate-lead-n_pulse)/rate*1e6:.2f} us trail")
+    if lead:
+        print(f"[gate] leading zeros {lead/rate*1e6:.3f} us ({lead} samp): GPIO_0 rises "
+              f"~{lead/rate*1e6 + RF_EXIT_DELAY*1e6:.2f} us before the RF. "
+              f"Pi side: pi_gate.py --zeros-us {lead/rate*1e6:.3f}")
     print(f"[gate] PACKED continuous per-pulse gating: one gate per pulse, {per_xfer} burst "
           f"packets per USB transfer, {1/pri/per_xfer:.0f} transfers/s")
 
@@ -436,7 +461,7 @@ def main():
     und = ev[EV_UNDERRUN] + ev[EV_UNDERRUN_PKT]
     oth = ev[EV_SEQ] + ev[EV_SEQ_BURST] + ev["other"]
     print(f"RESULT packed prf={1/pri:.0f}Hz pulse={n_pulse/rate*1e6:.2f}us "
-          f"gate={n_gate/rate*1e6:.2f}us gate_duty={n_gate/rate/pri*100:.2f}% bursts={k} "
+          f"zeros={lead/rate*1e6:.3f}us gate={n_gate/rate*1e6:.2f}us gate_duty={n_gate/rate/pri*100:.2f}% bursts={k} "
           f"underflows={und} late={ev[EV_LATE]} short={short} resyncs={skipped} other={oth} "
           f"acks_sampled={ev[EV_ACK]} min_queue={min_lead*1e3:.1f}ms")
     print("[gate] stream ended on an end-of-burst; ATR idle holds GPIO_0 low")

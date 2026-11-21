@@ -1,0 +1,99 @@
+# Session notes, 20–21 Nov 2026: PA gate from the Pi 5
+
+Newer than `README_SESSION_2026-11-12.md`, `CLAUDE.md` and `README.md` where they
+disagree. Branch `pa-gating`, preset `presets/daniel_2.json`. Bench results with
+every scope reading: `PA_gate_bench_results.pdf`. The two gate methods compared
+(ours and the colleague's): `PA_gate_options.pdf`.
+
+## What changed
+
+- **`pi_gate.py` (new).** The PA gate is made by the Pi 5's PIO block (RP1,
+  `/dev/pio0`, kernel ioctls, no library). USRP GPIO_0 → Pi pin 11 (GPIO17) is
+  only the trigger; the gate comes out on Pi pin 13 (GPIO27). On each trigger
+  rise the PIO waits a delay and holds the gate for a width, on its 200 MHz
+  clock: **5 ns steps**. Counters for triggers, gates and gaps (a missing
+  trigger) are printed once a second.
+- **`gate_stream.py --zeros-us`.** Puts zeros at the start of every burst so
+  GPIO_0 rises early enough for the gate to open the PA turn-on time (2 µs) plus
+  the lead before the RF. Same value goes to `pi_gate.py --zeros-us`.
+- **`--chirp-dir up|down`** in `gate_stream.py` and `chirp_tx.py`;
+  `--chirp-bw 0` is constant frequency.
+- **Hard limits (client):** pulse never over 50 µs, duty never over 10 %.
+  Checked on the whole-sample values inside `chirp_tx.py` and `gate_stream.py`
+  (no `--extended` override) and in the GUI.
+- **GUI (`tech_gui.py`):**
+  - The user sets the **pulse width (0.3–50 µs)** and **duty (0.1–10 %)**. The
+    PRF is calculated: the pulse is rounded to whole 25 MS/s samples (40 ns;
+    0.3 µs becomes 0.32 µs), then the shortest whole-sample period that keeps
+    the duty at or under the request is used (0.32 µs at 10 % → 312.5 kHz).
+  - **LFM profile:** rising, falling or constant frequency.
+  - **"PA gate from the Pi"** block: lead %, tail %, PA turn-on, PA turn-off and
+    calibration. It shows the leading zeros, the USRP burst and the gate times.
+    It starts `pi_gate.py` first and the USRP second. Stop does the USRP first
+    and the Pi second. If `pi_gate.py` dies while transmitting, a watchdog
+    stops the USRP within 0.2 s. Pi counters show next to the transmit info.
+  - Packed-path cap raised from 5000 to 12000 USB transfers/s, because 0.3 µs
+    at 10 % needs ~10 k/s. The page warns above 5000/s, which has not been
+    soak-tested.
+
+## Gate rule (pi_gate.py)
+
+Times from the GPIO_0 rising edge:
+
+```
+RF starts      = zeros + cal                 (cal = 1.48 us, one scope reading)
+gate rises     = RF start - lead - PA turn-on
+gate falls     = RF end + tail - PA turn-off  (turn-off unknown -> 0 = safe)
+zeros (GUI)    = lead + PA turn-on - cal + 0.08 us, rounded up to 40 ns
+```
+
+## Measured (scope, `--amp 0`, no RF, no PA)
+
+| Case | USRP pin high | Gate starts after USRP pin |
+|---|---|---|
+| 0.3 µs, 333 kHz, no zeros | 1.65 µs (exp. 1.62) | gate 0.56 µs every 2.98 µs (exp. 0.60 / 3.00) |
+| 50 µs, 2 kHz, no zeros, lead 2 % | 51 µs | 0.53–0.56 µs (exp. 0.48); ends 14 µs after pin (exp. 15.2) |
+| 50 µs, 2 kHz, zeros 15.6, lead 30 %, turn-on 2 | 66 µs (exp. 66.9) | 100 ns (exp. 80) |
+| 0.3 µs, 333 kHz, zeros 0.76, turn-on 2 | 2.38 µs (exp. 2.40) | 100 ns (exp. 90) |
+
+PIO clock 199.96–199.99 MHz. Bench test (fake trigger) inside the Pi: rise
+1330 ns and width 600 ns, 20/20 captures identical. Gap counter: a 50 ms
+trigger pause counted 1.
+
+## Not done yet
+
+- **Gate vs RF.** Needs the detector. Re-measure the 1.48 µs and enter it as
+  the calibration.
+- Read the gate widths for the zeros cases (expected 82 µs and 2.6 µs).
+- 5-minute run at 312–333 kHz: gates = triggers, gaps 0.
+- Jitter (scope persistence); expected about ±5 ns.
+- Boot safety: pin 13 must stay low through a Pi reboot and the USRP
+  firmware load.
+- 3.3 V gate vs the PA's TTL input (5 V buffer unless Exodus says 3.3 V is
+  fine), and a pull-down on the gate line.
+- PA turn-off delay from Exodus: decides between the safe gate (2.6 µs) and
+  the tight one (0.6 µs) at 0.3 µs.
+- The reported Pi gate rate reads ~2 % low (e.g. 325–328 vs 333 kHz). It
+  looks like the rate sum, not missing gates (gaps 0), but this has not been
+  checked.
+
+## Gotchas found
+
+- **Never do a blocking PIO FIFO put/get that cannot complete.** It locks the
+  RP1 firmware: every PIO call times out until reboot. `pi_gate.py` checks the
+  FIFO level first and uses a timeout.
+- Pins must be on the PIO function (`pinctrl` shows `a7`), the input as well.
+- `pinctrl lev` does not show a pin's input while the PIO owns it (it read 0
+  while the trigger toggled). Use the scope or the Pi counters.
+- The USRP shows as "WestBridge" at 480M until UHD loads the firmware, then
+  re-attaches at USB 3 (5000M).
+
+## Quick start
+
+```bash
+python3 tech_gui.py          # http://localhost:8800
+```
+
+Set the pulse width and duty, then tick "PA gate from the Pi" and set the lead
+and tail %. Wiring: USRP J6 pin 2 → Pi pin 11, J6 pin 6 → Pi pin 14; the gate
+is on Pi pin 13 (scope only until the gate vs RF timing is confirmed).

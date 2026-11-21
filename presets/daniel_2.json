@@ -1,0 +1,16 @@
+{
+  "name": "daniel_2",
+  "saved": "2026-11-21",
+  "note": "PA gate made by the Pi 5 (pi_gate.py, pin 13), USRP GPIO_0 on Pi pin 11 is only the trigger. Bursts start with leading zeros so the gate opens PA turn-on + lead before the RF. Gate vs USRP pin confirmed on the scope at 0.3 us/333 kHz and 50 us/2 kHz (with --amp 0). Gate vs RF NOT yet measured (needs the detector).",
+  "flash": {"freq_mhz": 2000, "bw_mhz": 20, "chirp_dir": "up", "pulse_us": 1, "duty_pct": 10,
+            "gain": 0, "amp": 0.7,
+            "pi_gate": true, "pi_lead_pct": 30, "pi_tail_pct": 30,
+            "pi_pa_on_us": 2.0, "pi_pa_off_us": 0.0, "pi_cal_us": 1.48},
+  "result": {"pulse_us": 1.0, "prf_hz": 100000, "zeros_us": 0.92, "usrp_burst_us": 3.24,
+             "pi_gate_from_trigger_us": [0.100, 3.700], "pi_gate_us": 3.6,
+             "gate_before_rf_us": 2.3, "gate_after_rf_us": 0.3},
+  "commands": [
+    "python3 pi_gate.py run --pulse-us 1 --prf 100000 --lead-pct 30 --tail-pct 30 --zeros-us 0.92 --pa-on-us 2",
+    "python3 gate_stream.py --freq 2000e6 --pulse-len 1e-6 --prf 100000 --zeros-us 0.92 --gain 0"
+  ]
+}

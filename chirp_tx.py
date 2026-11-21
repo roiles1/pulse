@@ -60,6 +60,9 @@ BW_MIN, BW_MAX = 0.0, 20e6
 PRF_MIN, PRF_MAX = 333.0, 2000.0
 PULSE_MIN, PULSE_MAX = 0.3e-6, 50e-6
 DUTY_MIN, DUTY_MAX = 0.01, 0.10
+# Client hard limits (2026-11-21): NEVER exceeded, --extended does not lift them.
+HARD_PULSE_MAX = 50e-6          # s
+HARD_DUTY_MAX = 0.10            # fraction
 
 FP_GPIO_BANK = "FP0"
 FP_GPIO_LINES = 0xFF        # 8 front-panel lines on the b2xxmini (bits 0..7)
@@ -91,6 +94,8 @@ def parse_args():
     p.add_argument("--rate", type=float, default=25e6, help="TX sample rate, Hz")
     p.add_argument("--chirp-bw", type=float, default=20e6,
                    help="LFM upchirp sweep width, Hz, centered on carrier (0 = CW pulse, max 20e6)")
+    p.add_argument("--chirp-dir", choices=("up", "down"), default="up",
+                   help="LFM sweep direction (--chirp-bw 0 = constant frequency)")
     p.add_argument("--prf", type=float, default=1000.0, help="pulse repetition frequency, Hz")
     p.add_argument("--pulse-len", type=float, default=30e-6, help="pulse length, s")
     p.add_argument("--duty", type=float, default=None,
@@ -165,6 +170,11 @@ def validate_pulse_params(a):
                  f"{PULSE_MIN*1e6}..{PULSE_MAX*1e6} us")
 
     duty = pulse_len * a.prf
+    if pulse_len > HARD_PULSE_MAX * (1 + 1e-9):
+        sys.exit(f"pulse {pulse_len*1e6:.2f} us is over the hard limit of "
+                 f"{HARD_PULSE_MAX*1e6:.0f} us")
+    if duty > HARD_DUTY_MAX * (1 + 1e-9):
+        sys.exit(f"duty {duty*100:.3f}% is over the hard limit of {HARD_DUTY_MAX*100:.0f}%")
     if duty >= 1.0:
         sys.exit(f"duty {duty*100:.1f}% >= 100%: pulse ({pulse_len*1e6:.2f} us) "
                  f"does not fit the PRI at PRF {a.prf:.0f} Hz")
@@ -174,12 +184,37 @@ def validate_pulse_params(a):
     return pulse_len
 
 
+def signed_bw(a):
+    """Sweep for the phase formulas: +BW sweeps up (-BW/2 -> +BW/2), -BW sweeps down."""
+    return -a.chirp_bw if a.chirp_dir == "down" else a.chirp_bw
+
+
+def describe_mod(a):
+    if a.chirp_bw == 0:
+        return "CW pulse (no sweep)"
+    lo, hi = (a.freq - a.chirp_bw / 2) / 1e6, (a.freq + a.chirp_bw / 2) / 1e6
+    if a.chirp_dir == "down":
+        return f"downchirp {a.chirp_bw/1e6:.1f} MHz ({hi:.1f} -> {lo:.1f} MHz)"
+    return f"upchirp {a.chirp_bw/1e6:.1f} MHz ({lo:.1f} -> {hi:.1f} MHz)"
+
+
+def enforce_hard_limits(n_pulse, n_pri, rate):
+    """Check the QUANTISED pulse (whole samples), the way the radio sends it."""
+    if n_pulse / rate > HARD_PULSE_MAX * (1 + 1e-9):
+        sys.exit(f"pulse {n_pulse/rate*1e6:.2f} us is over the hard limit of "
+                 f"{HARD_PULSE_MAX*1e6:.0f} us")
+    if n_pulse > HARD_DUTY_MAX * n_pri * (1 + 1e-9):
+        sys.exit(f"duty {n_pulse/n_pri*100:.3f}% (whole samples) is over the hard limit of "
+                 f"{HARD_DUTY_MAX*100:.0f}%. Lower the duty or the PRF.")
+
+
 def make_pulse_buffer(rate, bw, pulse_len, prf, amp):
     """One full PRI (chirp pulse + zeros), tiled to a large buffer."""
     n_pri = int(round(rate / prf))
     n_pulse = max(2, int(round(rate * pulse_len)))
     if n_pulse > n_pri:
         sys.exit("pulse longer than PRI — reduce pulse length or PRF")
+    enforce_hard_limits(n_pulse, n_pri, rate)
 
     # LFM upchirp: instantaneous freq sweeps -bw/2 -> +bw/2 across the pulse
     # (centered on the carrier). bw=0 collapses to phase=0, i.e. a CW pulse.
@@ -387,12 +422,13 @@ def run_gated(usrp, streamer, a, pulse_len, gate_w, actual_rate):
     batching = a.gate_batch > 1
     if batching:
         burst, n_pulse, n_intra, lead, n_gate = make_batch_burst(
-            actual_rate, a.chirp_bw, pulse_len, a.prf, a.gate_batch, a.amp)
+            actual_rate, signed_bw(a), pulse_len, a.prf, a.gate_batch, a.amp)
         n_period = int(round(actual_rate * a.batch_period))
     else:
         burst, n_pulse, n_gate, lead = make_gate_burst(
-            actual_rate, a.chirp_bw, pulse_len, gate_w, a.amp, a.gate_tail)
+            actual_rate, signed_bw(a), pulse_len, gate_w, a.amp, a.gate_tail)
         n_intra = n_period = int(round(actual_rate / a.prf))
+    enforce_hard_limits(n_pulse, n_intra, actual_rate)
     if n_gate > n_period:
         sys.exit(f"gate burst ({n_gate} samp) longer than its period ({n_period} samp)")
 
@@ -401,9 +437,7 @@ def run_gated(usrp, streamer, a, pulse_len, gate_w, actual_rate):
     actual_prf = actual_rate / n_intra           # pulse rate (intra-batch when batching)
     actual_pl = n_pulse / actual_rate
     actual_gate = n_gate / actual_rate
-    mod = ("CW pulse (no sweep)" if a.chirp_bw == 0
-           else f"upchirp {a.chirp_bw/1e6:.1f} MHz "
-                f"({(a.freq-a.chirp_bw/2)/1e6:.1f} -> {(a.freq+a.chirp_bw/2)/1e6:.1f} MHz)")
+    mod = describe_mod(a)
     print(f"[tx] PRF {actual_prf:.1f} Hz | pulse {actual_pl*1e6:.2f} us ({n_pulse} samp) "
           f"| duty {actual_prf*actual_pl*100:.2f}% | {mod}")
     if batching:
@@ -582,12 +616,10 @@ def main():
     if a.gate:
         return run_gated(usrp, streamer, a, pulse_len, gate_w, actual_rate)
 
-    buf, n_pulse, n_pri = make_pulse_buffer(actual_rate, a.chirp_bw, pulse_len, a.prf, a.amp)
+    buf, n_pulse, n_pri = make_pulse_buffer(actual_rate, signed_bw(a), pulse_len, a.prf, a.amp)
     actual_prf = actual_rate / n_pri
     actual_pl = n_pulse / actual_rate
-    mod = ("CW pulse (no sweep)" if a.chirp_bw == 0
-           else f"upchirp {a.chirp_bw/1e6:.1f} MHz "
-                f"({(a.freq-a.chirp_bw/2)/1e6:.1f} -> {(a.freq+a.chirp_bw/2)/1e6:.1f} MHz)")
+    mod = describe_mod(a)
     print(f"[tx] PRF {actual_prf:.1f} Hz | pulse {actual_pl*1e6:.2f} us ({n_pulse} samp) "
           f"| duty {actual_prf*actual_pl*100:.2f}% | {mod} "
           f"| buffer {buf.shape[1]} samp ({buf.shape[1]/actual_rate*1e3:.1f} ms)")

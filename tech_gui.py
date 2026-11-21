@@ -13,8 +13,11 @@ Serves tech_gui.html at http://localhost:8800 and drives the hardware:
     GET  /api/spectrum?center_mhz=&lna=&vga=  -> one HackRF capture: spectrum dB
                                             bins + blind pulse measurement
 
-Extended ranges: duty below 1% and above 10% are allowed (chirp_tx.py --extended);
-only physical limits remain (pulse fits PRI, BW <= rate, duty < 100%).
+The user sets PULSE WIDTH (0.3..50 us) and DUTY (0.1..10 %); the PRF is derived
+here from the pulse in whole 25 MS/s samples, so the duty the radio really sends
+never goes over 10 %. Those two limits are hard (client requirement, 2026-11-21)
+and are enforced again inside chirp_tx.py and gate_stream.py. LFM profile:
+up, down or constant frequency.
 
 Run from a terminal (auto-opens the browser):
 
@@ -33,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import math
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -58,15 +62,17 @@ def _pick_python(env_var, *candidates):
 B206_PY = _pick_python("PULSE_B206_PY",
                        os.path.expanduser("~/radioconda/envs/b206/bin/python3"))
 
-# physical/sanity limits for extended mode (NOT the validated 1..10% test range)
+# Inputs and their allowed ranges. pulse_us and duty_pct are the client's HARD
+# limits (never more than 50 us, never more than 10 % duty); the PRF is derived.
 LIMITS = {
     "freq_mhz": (70.0, 6000.0),      # B206mini tuning range
     "bw_mhz":   (0.0, 20.0),         # validated chirp BW cap
-    "prf_hz":   (1.0, 333000.0),
-    "duty_pct": (0.001, 95.0),       # extended: below 1% and above 10% allowed
+    "pulse_us": (0.3, 50.0),
+    "duty_pct": (0.1, 10.0),
     "gain":     (0.0, 89.75),
     "amp":      (0.05, 1.0),
 }
+CHIRP_DIRS = ("up", "down", "const")
 TX_RATE = 25e6
 # Measured on this Pi 2026-11-12: gated bursts are defect-free to 9 kHz and
 # break at 10 kHz; the host plateaus at ~8200 timed send() calls/s regardless of
@@ -79,10 +85,25 @@ GATE_SEND_CEILING = 8200
 # 0.5 us gate); the cap below is a conservative guess, not a measured limit.
 PACKED_MAX_FRAME = 8176
 RF_EXIT_US = 1.48               # gate_stream.RF_EXIT_DELAY
-PACKED_XFERS_MAX = 5000.0
+# Was a 5000/s guess. 0.3 us at 333 kHz needs ~10.1k transfers/s and ran on the
+# scope 2026-11-21 (gate followed every pulse it was looked at); a soak test with
+# the Pi gap counter has not been done yet, so the GUI warns above 5000/s.
+PACKED_XFERS_MAX = 12000.0
+PACKED_XFERS_SOAKED = 5000.0
 
-state = {"tx": None, "params": None, "streaming": False}
+# ---- Pi gate (pi_gate.py): PA gate on Pi pin 13, triggered by USRP GPIO_0 on pin 11 ----
+# Measured 2026-11-20/21 on the scope: 0.3 us at 333 kHz and 50 us at 2 kHz, gate
+# opens ~0.1 us after GPIO_0 rises when the burst starts with leading zeros.
+PI_GATE_LOG = os.path.join(tempfile.gettempdir(), "tech_gui_pigate.log")
+PI_PY = sys.executable or shutil.which("python3")
+FPGA_PIPE_US = 1.32             # gate_stream.FPGA_TX_PIPE
+PI_RISE_MARGIN_US = 0.08        # gate may not rise earlier than this after the trigger
+PI_PRF_MIN = 1000.0             # packed path; tested 2 kHz .. 333 kHz
+PI_GAP_MIN_US = 0.1             # GPIO_0 must be low this long between bursts
+
+state = {"tx": None, "params": None, "streaming": False, "pi": None, "pi_error": None}
 hackrf_lock = threading.Lock()
+tx_lock = threading.RLock()     # flash / stop / watchdog never interleave
 
 
 # ---------------- TX process management ----------------
@@ -117,6 +138,24 @@ def _log_contains(path, needle):
 
 
 def stop_tx():
+    with tx_lock:
+        _stop_usrp()
+        _stop_pi()
+
+
+def _stop_pi():
+    """Stop pi_gate.py with SIGTERM so it releases the pins low. Always AFTER the
+    USRP, so the RF never runs without its gate."""
+    _kill(state["pi"])
+    state["pi"] = None
+    try:
+        subprocess.run(["pkill", "-TERM", "-f", r"python[0-9.]* .*pi_gate\.py run"],
+                       capture_output=True)
+    except FileNotFoundError:
+        pass
+
+
+def _stop_usrp():
     # NEVER kill chirp_tx while UHD is writing FX3 firmware / FPGA — interrupting
     # the load wedges the device until it is physically replugged.
     proc = state["tx"]
@@ -152,13 +191,30 @@ def validate(p):
         if not (lo - eps <= v <= hi + eps):
             return None, f"{k}={v} outside allowed range {lo}..{hi}"
         out[k] = v
-    pulse_us = out["duty_pct"] / 100.0 / out["prf_hz"] * 1e6
-    if pulse_us * 1e-6 * TX_RATE < 2:
-        return None, (f"pulse would be {pulse_us:.3f} us — under 2 samples at "
-                      f"{TX_RATE/1e6:.0f} MS/s. Raise duty or lower PRF.")
+    # Pulse in whole samples (40 ns at 25 MS/s; 0.3 us -> 0.32 us), then the
+    # SHORTEST period in whole samples that keeps duty <= the requested duty.
+    n_p = max(2, int(round(out["pulse_us"] * 1e-6 * TX_RATE)))
+    if n_p / TX_RATE * 1e6 > LIMITS["pulse_us"][1] + 1e-9:
+        n_p -= 1
+    n_pri = math.ceil(n_p * 100.0 / out["duty_pct"] - 1e-9)
+    out["pulse_req_us"] = out["pulse_us"]
+    out["pulse_us"] = n_p / TX_RATE * 1e6
+    out["prf_hz"] = TX_RATE / n_pri
+    out["duty_pct"] = n_p / n_pri * 100.0             # what is really sent, <= request
+    if out["prf_hz"] > 333334.0:
+        return None, f"PRF {out['prf_hz']:.0f} Hz is above 333 kHz"
+    d = p.get("chirp_dir", "up")
+    if d not in CHIRP_DIRS:
+        return None, f"chirp_dir must be one of {CHIRP_DIRS}"
+    out["chirp_dir"] = d
+    if d == "const":
+        out["bw_mhz"] = 0.0
     if out["bw_mhz"] * 1e6 > TX_RATE:
         return None, f"chirp BW {out['bw_mhz']} MHz exceeds TX rate {TX_RATE/1e6} MS/s"
-    out["pulse_us"] = pulse_us
+    pulse_us = out["pulse_us"]
+
+    if p.get("pi_gate"):
+        return validate_pi_gate(out, p)
 
     # ---- PA gate (optional) ----
     out["gate"] = bool(p.get("gate"))
@@ -280,25 +336,143 @@ def validate(p):
     return out, None
 
 
+def validate_pi_gate(out, p):
+    """PA gate made by the Pi (pi_gate.py), USRP GPIO_0 only as the trigger.
+    Same sums as pi_gate.plan() and gate_stream.py, in whole 25 MS/s samples."""
+    try:
+        lead_pct = float(p.get("pi_lead_pct", 30))
+        tail_pct = float(p.get("pi_tail_pct", 30))
+        cal = float(p.get("pi_cal_us", RF_EXIT_US))
+        pa_on = float(p.get("pi_pa_on_us", 2.0))
+        pa_off = float(p.get("pi_pa_off_us", 0.0))
+    except (TypeError, ValueError):
+        return None, "bad Pi gate number"
+    for name, v, hi in (("lead", lead_pct, 500), ("tail", tail_pct, 500), ("calibration", cal, 20),
+                        ("PA turn-on", pa_on, 20), ("PA turn-off", pa_off, 20)):
+        if not (0.0 <= v <= hi):
+            return None, f"Pi gate {name} {v} outside 0..{hi}"
+    prf = out["prf_hz"]
+    if prf < PI_PRF_MIN:
+        return None, (f"Pi gate needs PRF >= {PI_PRF_MIN:.0f} Hz (it uses the packed USB path, "
+                      f"tested 2-333 kHz)")
+    n_p = max(2, int(round(out["pulse_us"] * 1e-6 * TX_RATE)))
+    pulse = n_p / TX_RATE * 1e6                       # what the radio really sends
+    lead, tail = pulse * lead_pct / 100, pulse * tail_pct / 100
+    n_z = max(0, math.ceil((lead + pa_on - cal + PI_RISE_MARGIN_US) * TX_RATE * 1e-6 - 1e-6))
+    zeros = n_z / TX_RATE * 1e6
+    n_burst = n_z + n_p + int(round(FPGA_PIPE_US * 1e-6 * TX_RATE))
+    burst = n_burst / TX_RATE * 1e6
+    pri = int(round(TX_RATE / prf)) / TX_RATE * 1e6
+    rf = zeros + cal
+    rise, fall = rf - lead - pa_on, rf + pulse + tail - pa_off
+    if fall <= rise:
+        return None, "Pi gate would end before it starts (PA turn-off too large?)"
+    if 16 + 4 * n_burst > PACKED_MAX_FRAME:
+        return None, (f"USRP burst {burst:.2f} us (zeros {zeros:.2f} + pulse {pulse:.2f} + "
+                      f"{FPGA_PIPE_US} us) does not fit one USB packet; max about "
+                      f"{(PACKED_MAX_FRAME - 16) / 4 / TX_RATE * 1e6:.1f} us")
+    if burst > pri - PI_GAP_MIN_US:
+        return None, (f"USRP burst {burst:.2f} us leaves GPIO_0 low for less than "
+                      f"{PI_GAP_MIN_US} us in the {pri:.2f} us period; the Pi cannot see the "
+                      f"next edge. Lower the lead or PA turn-on, or the PRF.")
+    if fall + 0.05 >= pri:
+        return None, (f"Pi gate ends {fall:.2f} us after the trigger but the next trigger comes "
+                      f"at {pri:.2f} us. Lower the tail or the PRF.")
+    per_xfer = max(1, PACKED_MAX_FRAME // (16 + 4 * n_burst))
+    if prf / per_xfer > PACKED_XFERS_MAX:
+        return None, f"{prf / per_xfer:.0f} USB transfers/s is above {PACKED_XFERS_MAX:.0f}/s"
+    out.update(gate=True, gate_kind="pigate", pi_gate=True, pi_lead_pct=lead_pct,
+               pi_tail_pct=tail_pct, pi_cal_us=cal, pi_pa_on_us=pa_on, pi_pa_off_us=pa_off,
+               pulse_q_us=pulse, zeros_us=zeros, burst_us=burst, pri_us=pri,
+               pi_rise_us=rise, pi_fall_us=fall, gate_us=fall - rise,
+               gate_factor=(fall - rise) / pulse)
+    return out, None
+
+
+def _start_pi(params):
+    """Start pi_gate.py and wait until it is armed. Returns an error string or None."""
+    cmd = [PI_PY, "-u", os.path.join(HERE, "pi_gate.py"), "run",
+           "--pulse-us", f"{params['pulse_q_us']:.4f}", "--prf", repr(params["prf_hz"]),
+           "--lead-pct", str(params["pi_lead_pct"]), "--tail-pct", str(params["pi_tail_pct"]),
+           "--cal-us", str(params["pi_cal_us"]), "--zeros-us", f"{params['zeros_us']:.2f}",
+           "--pa-on-us", str(params["pi_pa_on_us"]),
+           "--pa-off-us", str(params["pi_pa_off_us"])]
+    log = open(PI_GATE_LOG, "w")
+    state["pi"] = subprocess.Popen(cmd, cwd=HERE, stdout=log, stderr=log)
+    state["pi_error"] = None
+    for _ in range(40):
+        time.sleep(0.1)
+        if state["pi"].poll() is not None:
+            state["pi"] = None
+            return "Pi gate failed to start: " + tail(PI_GATE_LOG, 800)
+        if _log_contains(PI_GATE_LOG, "[run] running"):
+            return None
+    _stop_pi()
+    return "Pi gate did not report running within 4 s: " + tail(PI_GATE_LOG, 800)
+
+
+def parse_pi_stats():
+    """Last once-a-second line from pi_gate.py."""
+    txt = tail(PI_GATE_LOG, 2000)
+    lines = [l for l in txt.splitlines() if l.startswith(("[run] ", "RESULT ")) and " s |" in l]
+    if not lines:
+        return None
+    l = lines[-1]
+    return {"t_s": _grab(r"([\d.]+) s \|", l, float), "triggers": _grab(r"triggers (\d+)", l),
+            "gates": _grab(r"gates (\d+)", l), "gaps": _grab(r"gaps (\d+)", l),
+            "diff": _grab(r"trigger-gate ([+-]\d+)", l)}
+
+
+def watchdog():
+    """If the Pi gate dies while the USRP transmits, stop the USRP at once: no RF
+    without its gate. If the USRP stops, stop the Pi gate too."""
+    while True:
+        time.sleep(0.2)
+        with tx_lock:
+            pi, tx = state["pi"], state["tx"]
+            if pi is None:
+                continue
+            if pi.poll() is not None:
+                state["pi_error"] = ("Pi gate stopped unexpectedly, so the USRP was stopped too: "
+                                     + tail(PI_GATE_LOG, 400))
+                state["pi"] = None
+                _stop_usrp()
+            elif tx is None or tx.poll() is not None:
+                _stop_pi()
+
+
 def flash_tx(p):
     """Stop any running TX and start chirp_tx.py with the new params.
     Serves both first flash and 'Update & Re-flash'."""
     params, err = validate(p)
     if err:
         return {"ok": False, "error": err}
+    with tx_lock:
+        return _flash_locked(params)
+
+
+def _flash_locked(params):
     stop_tx()
-    packed = params.get("gate") and params.get("gate_kind") == "packed"
+    if params.get("pi_gate"):
+        err = _start_pi(params)          # gate armed BEFORE the USRP sends anything
+        if err:
+            return {"ok": False, "error": err}
+    packed = params.get("gate") and params.get("gate_kind") in ("packed", "pigate")
     cmd = [B206_PY, "-u", os.path.join(HERE, "gate_stream.py" if packed else "chirp_tx.py")]
     if not packed:
         cmd += ["--extended"]
     cmd += ["--freq", f"{params['freq_mhz']}e6",
            "--rate", str(TX_RATE),
            "--chirp-bw", f"{params['bw_mhz']}e6",
-           "--prf", str(params["prf_hz"]),
-           "--pulse-len", f"{params['pulse_us']}e-6",
+           "--prf", repr(params["prf_hz"]),
+           "--pulse-len", f"{params['pulse_us']!r}e-6",
+           "--chirp-dir", "down" if params["chirp_dir"] == "down" else "up",
            "--gain", str(params["gain"]),
            "--amp", str(params["amp"])]
-    if packed:
+    if params.get("pi_gate"):
+        # shortest burst that lets the whole pulse out; the Pi makes the PA gate
+        cmd += ["--zeros-us", f"{params['zeros_us']:.2f}"]
+    elif packed:
         cmd += ["--gate-width", f"{params['gate_base_us']}e-6",
                 "--gate-tail", f"{params['gate_tail_us']}e-6"]
         if params.get("allow_short_gate"):
@@ -326,6 +500,7 @@ def flash_tx(p):
             state["params"] = None
             detail = tail(TX_LOG, 1200)
             state["tx"] = None
+            _stop_pi()
             return {"ok": False, "error": "transmitter exited during startup",
                     "detail": detail}
         if "transmitting" in tail(TX_LOG, 4000):
@@ -423,7 +598,7 @@ def status():
         state["tx"] = None
         state["params"] = None
         state["streaming"] = False
-        return {"tx": False, "starting": False, "params": None,
+        return {"tx": False, "starting": False, "params": None, "pi_error": state["pi_error"],
                 "detail": "transmitter stopped: " + detail[-400:]}
     if alive and not state["streaming"] and _log_contains(TX_LOG, "transmitting"):
         state["streaming"] = True
@@ -435,6 +610,8 @@ def status():
            "gate_info": parse_gate_info() if streaming else None,
            "detail": tail(TX_LOG, 400) if alive else ""}
     # keep the old flat keys so nothing else that reads this breaks
+    out["pi"] = parse_pi_stats() if state["pi"] is not None else None
+    out["pi_error"] = state["pi_error"]
     out["sent_s"] = stats.get("sent_s") if stats else None
     out["underflows"] = stats.get("underflows") if stats else None
     return out
@@ -594,6 +771,7 @@ def cleanup(*_a):
 
 def main():
     atexit.register(stop_tx)
+    threading.Thread(target=watchdog, daemon=True).start()
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         sig = getattr(signal, name, None)
         if sig is not None:

@@ -1,5 +1,7 @@
 # Session notes, 12 Nov 2026: PA gate on the B206mini
 
+> Newer notes: see `README_SESSION_2026-11-21.md` (PA gate from the Pi 5, GUI pulse width + duty, LFM profile, hard limits).
+
 What was built, measured and learned in one long bench session on the Raspberry
 Pi 5 + USRP B206mini (serial 365C065). Branch `pa-gating`. Everything here was
 done with the stock FPGA image; no FPGA code was changed.
