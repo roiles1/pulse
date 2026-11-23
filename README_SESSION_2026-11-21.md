@@ -138,6 +138,20 @@ Result, 0.32 us at 312.5 kHz, 5 min, Pi gate running: 93,674,630 bursts,
 **0 skipped**, min queue 37 ms; Pi 93,674,632 triggers, 93,674,631 gates.
 Before (14 min): 145,621 skipped, late 28 (sampled).
 
+## First working run with the PA: stable_v2 (23 Nov 2026)
+
+Pi gate on pin 13 wired to the AMP50010 gate. Settings (presets/stable_v2.json,
+git tag stable_v2): 2000 MHz up-chirp 20 MHz, 2 us at 1 % (5 kHz), gain 70,
+amp 0.7, lead 30 %, tail 30 %, **PA turn-on 0, PA turn-off 0**, cal 2.15,
+shift 0. Gate 3.2 us: opens 0.6 us before the RF, closes 0.6 us after.
+User confirmed the PA output on the scope and the spectrum analyser (about
+20 MHz wide). The datasheet's 2 us turn-on did not show up in practice; the
+real turn-on/turn-off times were not measured. Pi: triggers = gates, 0
+skipped slots.
+
+Added the same day: Gate shift knob (move the whole gate +- 5 us), Pi gate
+PRF floor 20 Hz, USB queue sized by time at low PRF.
+
 ## Not done yet
 
 - Read the gate widths for the zeros cases (expected 82 µs and 2.6 µs).

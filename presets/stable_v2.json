@@ -1,0 +1,20 @@
+{
+  "name": "stable_v2",
+  "saved": "2026-11-23",
+  "note": "First working run WITH THE PA (AMP50010) gated by the Pi. Confirmed by the user on the scope and the spectrum analyser (PA output ~20 MHz wide, analyser centre 10 GHz). PA turn-on/off set to 0: the datasheet's 2 us turn-on did not show up in practice; the gate opens 0.6 us (30 %) before the RF and closes 0.6 us after it. PA input level checked by the user.",
+  "flash": {"freq_mhz": 2000, "bw_mhz": 20, "chirp_dir": "up", "pulse_us": 2, "duty_pct": 1,
+            "gain": 70, "amp": 0.7,
+            "pi_gate": true, "pi_lead_pct": 30, "pi_tail_pct": 30,
+            "pi_pa_on_us": 0.0, "pi_pa_off_us": 0.0, "pi_cal_us": 2.15, "pi_shift_us": 0.0},
+  "result": {"prf_hz": 5000, "pulse_us": 2.0, "zeros_us": 0.0, "usrp_burst_us": 3.32,
+             "pi_gate_from_trigger_us": [1.55, 4.751], "pi_gate_us": 3.2,
+             "gate_before_rf_us": 0.6, "gate_after_rf_us": 0.6,
+             "counts_after_165_s": {"triggers": 816976, "gates": 816977, "skipped_slots": 0}},
+  "commands": [
+    "python3 pi_gate.py run --pulse-us 2 --prf 5000 --lead-pct 30 --tail-pct 30 --cal-us 2.15 --zeros-us 0 --pa-on-us 0 --pa-off-us 0",
+    "python3 gate_stream.py --freq 2000e6 --chirp-bw 20e6 --prf 5000 --pulse-len 2e-6 --gain 70 --amp 0.7 --frame-bytes 16000 --zeros-us 0"
+  ],
+  "open": ["The real PA turn-on/turn-off times are not measured; 0 works for this setup",
+           "PA input level: gain 55 measured -12 dBm with the attenuator used then; check the attenuation if it changes (PA max 0 dBm)",
+           "not pushed: GitHub rejects the Pi's SSH key"]
+}
