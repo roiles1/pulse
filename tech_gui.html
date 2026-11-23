@@ -648,7 +648,7 @@ async function poll(){
         ` · PRF <b>${s.params.prf_hz.toFixed(1)} Hz</b> · duty <b>${s.params.duty_pct.toFixed(3)}%</b>` +
         ` (pulse ${s.params.pulse_us.toFixed(2)} µs) · gain ${s.params.gain} dB` +
         (s.sent_s != null ? ` · <b>${s.sent_s.toFixed(0)} s</b> of pulses` : '') +
-        (g ? `<br>gate measured: <b>${g.width_us} µs</b> (${g.samps} samp) every ` +
+        (g ? `<br>${s.params.pi_gate ? 'USRP trigger burst (GPIO_0)' : 'gate measured'}: <b>${g.width_us} µs</b> (${g.samps} samp) every ` +
              `<b>${g.period_us} µs</b> · duty <b>${g.duty_pct}%</b>` +
              (g.mode === 'batch'
                 ? ` · <b>one gate across ${g.batch} pulses</b>`
