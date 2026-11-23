@@ -1,0 +1,18 @@
+{
+  "name": "stable_v1",
+  "saved": "2026-11-23",
+  "note": "PA gate made by the Pi 5 (pi_gate.py, pin 13), USRP GPIO_0 -> Pi pin 11 as the trigger, 100 ns spike filter. Calibration 2.15 us measured on the second B206mini with the power detector. Gate vs RF confirmed on the scope at 5, 1, 0.5 and 0.3 us (0.3 us with PA turn-off 2 us, tight gate). 0 skipped pulses in 5 min at 312.5 kHz. Set pulse width and duty; PRF is calculated. Hard limits: pulse <= 50 us, duty <= 10 %.",
+  "flash": {"freq_mhz": 2000, "bw_mhz": 20, "chirp_dir": "up", "pulse_us": 5, "duty_pct": 10,
+            "gain": 80, "amp": 0.7,
+            "pi_gate": true, "pi_lead_pct": 30, "pi_tail_pct": 30,
+            "pi_pa_on_us": 2.0, "pi_pa_off_us": 0.0, "pi_cal_us": 2.15},
+  "confirmed_on_scope": [
+    {"pulse_us": 5,    "prf_hz": 20000,  "gate_rise_to_rf_us": 3.5,  "rf_end_to_gate_fall_us": 1.5},
+    {"pulse_us": 1,    "prf_hz": 100000, "gate_rise_to_rf_us": 2.3,  "rf_end_to_gate_fall_us": 0.3},
+    {"pulse_us": 0.48, "prf_hz": 208333, "gate_rise_to_rf_us": 2.1,  "rf_end_to_gate_fall_us": 0.18},
+    {"pulse_us": 0.32, "prf_hz": 312500, "gate_rise_to_rf_us": 2.1,  "gate_us": 0.51, "pa_off_us": 2.0}
+  ],
+  "open": ["PA turn-off delay from Exodus (tight vs safe gate)", "3.3 V gate vs PA TTL input (5 V buffer?)",
+           "pin 13 low through Pi reboot / USRP firmware load", "safety stop when pi_gate dies, on hardware",
+           "not pushed: GitHub rejects the Pi's SSH key"]
+}
