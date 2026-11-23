@@ -102,7 +102,8 @@ PI_GATE_LOG = os.path.join(tempfile.gettempdir(), "tech_gui_pigate.log")
 PI_PY = sys.executable or shutil.which("python3")
 FPGA_PIPE_US = 1.32             # gate_stream.FPGA_TX_PIPE
 PI_RISE_MARGIN_US = 0.16        # gate may not rise earlier than this (pi_gate filter + overhead 0.145)
-PI_PRF_MIN = 1000.0             # packed path; tested 2 kHz .. 333 kHz
+PI_PRF_MIN = 1.0                # user's request 2026-11-23. Scope-tested 20 kHz .. 312.5 kHz;
+                                # the hard limits (50 us, 0.1 %) make 20 Hz the real floor
 PI_GAP_MIN_US = 0.1             # GPIO_0 must be low this long between bursts
 PI_CAL_US = 2.15                # pi_gate.CAL_US, measured 2026-11-23 against the detector
 

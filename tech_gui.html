@@ -498,7 +498,7 @@ function refreshPi(){
   $('pipulse').textContent = pulse.toFixed(2);
   const notes = []; let cls = 'ok';
   const err = t => { notes.push('✖ ' + t); cls = 'err'; };
-  if (prf < 1000) err('Pi gate needs PRF ≥ 1000 Hz (packed USB path, tested 2–333 kHz)');
+  if (prf < 1) err('Pi gate needs PRF ≥ 1 Hz');
   if (fall <= rise) err('gate would end before it starts (PA turn-off too large?)');
   if (prf/Math.max(1, Math.floor(16000/(16 + 4*n_burst))) > 12000)
     err('more than 12000 USB transfers/s needed — lower the duty');
@@ -511,7 +511,7 @@ function refreshPi(){
   if (cls !== 'err'){
     notes.push(`✓ PA on from ${lead.toFixed(3)} µs before to ${tail.toFixed(3)} µs after the RF ` +
                `(gate leads the RF by ${(rf - rise).toFixed(3)} µs = PA turn-on + lead)`);
-    if (prf < 2000){ notes.push('⚠ below 2 kHz is untested'); cls = 'warn'; }
+    if (prf < 20000){ notes.push('⚠ below 20 kHz the Pi gate is not yet scope-tested'); cls = 'warn'; }
     const xf = prf/Math.max(1, Math.floor(16000/(16 + 4*n_burst)));
     if (xf > 5000){
       notes.push(`⚠ ${xf.toFixed(0)} USB transfers/s — above the 5000/s soak-tested so far; ` +

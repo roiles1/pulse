@@ -70,7 +70,12 @@ QUEUE_COVER_S = 0.05            # s of bursts kept in flight inside the kernel, 
                                 # priority) costs skipped slots. Was a fixed 48
                                 # transfers (~13 ms at 312 kHz); 2026-11-23 a 3-min
                                 # run still had one stall that skipped 1674 slots.
-QUEUE_XFERS_MIN, QUEUE_XFERS_MAX = 48, 256
+QUEUE_XFERS_MIN, QUEUE_XFERS_MAX = 4, 256
+XFER_MAX_S = 0.02               # at most this much time of pulses in one transfer.
+                                # Low PRF (down to 20 Hz, 2026-11-23): one transfer
+                                # can hold 1 pulse = 50 ms; the old minimum of 48
+                                # transfers queued then meant seconds of pulses,
+                                # near the 5 s transfer timeout and a slow Stop.
 LIBUSB_TRANSFER_TYPE_BULK = 2
 # Measured 2026-11-12 with the USRP's own receiver (25 MS/s, 50 MHz clock): a
 # sample needs the gate to stay high for another 33 samples (1.32 us) before it
@@ -349,6 +354,9 @@ def main():
     per_xfer = a.frame_bytes // pkt_bytes
     if per_xfer < 1:
         sys.exit(f"gate of {n_gate} samples is too long for one USB frame")
+    # At low PRF a full frame holds seconds of pulses: cap one transfer at
+    # XFER_MAX_S of pulses so the queue (and Stop) stays short.
+    per_xfer = max(1, min(per_xfer, int(XFER_MAX_S / pri)))
     if (per_xfer * pkt_bytes) % 1024 == 0:   # always end a transfer on a short USB packet
         per_xfer = max(1, per_xfer - 1)
     xfer_bytes = per_xfer * pkt_bytes
