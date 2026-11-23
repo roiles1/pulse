@@ -498,7 +498,7 @@ function refreshPi(){
   $('pipulse').textContent = pulse.toFixed(2);
   const notes = []; let cls = 'ok';
   const err = t => { notes.push('✖ ' + t); cls = 'err'; };
-  if (prf < 1) err('Pi gate needs PRF ≥ 1 Hz');
+  if (prf < 20) err('Pi gate needs PRF ≥ 20 Hz');
   if (fall <= rise) err('gate would end before it starts (PA turn-off too large?)');
   if (prf/Math.max(1, Math.floor(16000/(16 + 4*n_burst))) > 12000)
     err('more than 12000 USB transfers/s needed — lower the duty');
