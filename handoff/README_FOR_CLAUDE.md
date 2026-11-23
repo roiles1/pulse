@@ -589,7 +589,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 2](photos/02_5us_20kHz_cal1.48_2usdiv_rf_0.67us_late.jpg)
 
-**Settings:** same, 2 µs/div
+**Settings:** same as photo 1, 2 µs/div
 
 **Readings:** Cursors 4.94 µs = RF width. Gate rise→RF ≈4.16 µs, RF end→gate fall ≈0.83 µs.
 
@@ -597,7 +597,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 3](photos/03_5us_20kHz_cal1.48_2usdiv_detector_recovery.jpg)
 
-**Settings:** same
+**Settings:** same as photo 2
 
 **Readings:** Gate rise→RF ≈4.2 µs, tail ≈0.87 µs. Cursors 4.4 µs = detector **recovery** after the RF (not RF). → RF 0.67 µs later than CAL 1.48 on both edges ⇒ **CAL = 2.15**.
 
@@ -613,7 +613,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 5](photos/05_5us_20kHz_cal2.15_2usdiv_rf_width_4.96us.jpg)
 
-**Settings:** same
+**Settings:** same as photo 4
 
 **Readings:** Cursors 4.96 µs RF width. Lead ≈3.53, tail ≈1.49. **Calibration confirmed.**
 
@@ -645,7 +645,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 9](photos/09_5us_filter_10usdiv_rf_end_to_recovery.jpg)
 
-**Settings:** same
+**Settings:** same as photo 8
 
 **Readings:** Lead ≈3.7, tail ≈1.4; cursors 5.6 µs = RF end → detector recovered.
 
@@ -653,7 +653,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 10](photos/10_5us_filter_2usdiv_lead3.6_tail1.5.jpg)
 
-**Settings:** same, 2 µs/div
+**Settings:** same as photo 9, 2 µs/div
 
 **Readings:** Lead ≈3.6 (3.5), tail ≈1.5 (1.5), cursors 10.2 µs gate. **Filter does not move the gate.**
 
@@ -669,7 +669,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 12](photos/12_0.32us_312kHz_tight_gate_from_GUI_1usdiv.jpg)
 
-**Settings:** same, started **from the GUI**
+**Settings:** same as photo 11, started **from the GUI**
 
 **Readings:** Gate ≈0.52 µs, gate→RF ≈2.1 µs. GUI = command line.
 
@@ -677,7 +677,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 13](photos/13_0.32us_312kHz_from_GUI_500nsdiv_detector_sawtooth.jpg)
 
-**Settings:** same
+**Settings:** same as photo 12
 
 **Readings:** Detector sawtooth: fast drop on RF, slow recovery into 1 MΩ never completes in 3.2 µs (§11.9). Not an RF problem.
 
@@ -693,7 +693,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 15](photos/15_2us_5kHz_shift+2_lead0.6.jpg)
 
-**Settings:** same, **shift +2**
+**Settings:** same as photo 14, **shift +2**
 
 **Readings:** Gate→RF ≈0.45 µs (0.6), gate falls ≈2.6 µs after RF end (2.6). **Shift knob works.**
 
@@ -701,7 +701,7 @@ Each photo with its settings and readings (same as the table in §10.2). CH1 yel
 
 ![Photo 16](photos/16_2us_5kHz_shift-2_lead4.6.jpg)
 
-**Settings:** same, **shift −2**
+**Settings:** same as photo 15, **shift −2**
 
 **Readings:** Gate→RF ≈4.5 µs (4.6), gate falls ≈1.3 µs before RF end (1.4).
 
