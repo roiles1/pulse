@@ -401,7 +401,7 @@ function refreshGate(){
       // per-pulse above the one-transfer-per-burst ceiling: the server switches
       // to gate_stream.py, which packs many burst packets into each USB transfer
       const n_gate = Math.max(2, Math.round(gate_us*25));
-      const per = Math.max(1, Math.floor(8176/(16 + 4*n_gate)));
+      const per = Math.max(1, Math.floor(16000/(16 + 4*n_gate)));
       const xfers = prf/per;
       if (xfers > 12000){
         notes.push(`✖ ${xfers.toFixed(0)} USB transfers/s needed (${per} bursts per ` +
@@ -500,7 +500,7 @@ function refreshPi(){
   const err = t => { notes.push('✖ ' + t); cls = 'err'; };
   if (prf < 1000) err('Pi gate needs PRF ≥ 1000 Hz (packed USB path, tested 2–333 kHz)');
   if (fall <= rise) err('gate would end before it starts (PA turn-off too large?)');
-  if (prf/Math.max(1, Math.floor(8176/(16 + 4*n_burst))) > 12000)
+  if (prf/Math.max(1, Math.floor(16000/(16 + 4*n_burst))) > 12000)
     err('more than 12000 USB transfers/s needed — lower the duty');
   if (16 + 4*n_burst > 8176) err(`USRP burst ${burst.toFixed(2)} µs does not fit one USB packet ` +
                                  `(max about 81.6 µs). Lower the lead or the pulse.`);
@@ -512,7 +512,7 @@ function refreshPi(){
     notes.push(`✓ PA on from ${lead.toFixed(3)} µs before to ${tail.toFixed(3)} µs after the RF ` +
                `(gate leads the RF by ${(rf - rise).toFixed(3)} µs = PA turn-on + lead)`);
     if (prf < 2000){ notes.push('⚠ below 2 kHz is untested'); cls = 'warn'; }
-    const xf = prf/Math.max(1, Math.floor(8176/(16 + 4*n_burst)));
+    const xf = prf/Math.max(1, Math.floor(16000/(16 + 4*n_burst)));
     if (xf > 5000){
       notes.push(`⚠ ${xf.toFixed(0)} USB transfers/s — above the 5000/s soak-tested so far; ` +
                  `watch the gap counter`);

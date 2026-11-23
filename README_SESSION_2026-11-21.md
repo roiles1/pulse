@@ -119,6 +119,25 @@ for those).
 5 us with the filter, 5.4 min: 6,293,180 sent, 0 skipped, 6,293,181 triggers
 and gates; scope lead about 3.6 us, tail about 1.5 us.
 
+## USRP skipping pulses at high PRF: fixed (23 Nov 2026)
+
+Cause: gate_stream.py's status reader did one USB read per status message (one
+per burst, hundreds of thousands per second). It ran ~33 % CPU and fought the
+send loop for the Python GIL and libusb's event lock, so the send loop stalled
+and skipped slots (94,000 in the first minute at 312.5 kHz). Fixes:
+
+- `--status-max` (default 2000 msgs/s): the reader reads at most that many;
+  the FPGA drops the rest, as it always did above ~20 kHz. Reader CPU 33 % ->
+  6 %, send loop 44 % -> 35 %. The health counters stay a sample; missing pulses
+  are counted by pi_gate.py.
+- USB queue sized to ~50 ms of bursts (48..256 transfers) instead of a fixed
+  48 (~13 ms at 312 kHz).
+- GUI passes `--frame-bytes 16000` on the packed path.
+
+Result, 0.32 us at 312.5 kHz, 5 min, Pi gate running: 93,674,630 bursts,
+**0 skipped**, min queue 37 ms; Pi 93,674,632 triggers, 93,674,631 gates.
+Before (14 min): 145,621 skipped, late 28 (sampled).
+
 ## Not done yet
 
 - Read the gate widths for the zeros cases (expected 82 µs and 2.6 µs).

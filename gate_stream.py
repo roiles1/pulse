@@ -36,6 +36,7 @@ Read CLAUDE.md first: same safety rules as chirp_tx.py --gate.
 import argparse
 import ctypes
 import gc
+import math
 import os
 import signal
 import subprocess
@@ -63,11 +64,13 @@ HARD_PULSE_MAX_US = 50.0
 HARD_DUTY_MAX = 0.10
 SKIP_BELOW = 0.001              # s. Skip slots only when the queue is nearly dry
 SKIP_TO = 0.005                 # s of lead to restore when we do skip
-QUEUE_XFERS = 48                # USB transfers kept in flight inside the kernel.
-                                # The USRP itself buffers only ~6 ms of bursts, so
-                                # without this any >6 ms stall of this process
-                                # (ordinary scheduling, no RT priority) drops pulses.
-                                # 48 x 127 bursts is ~30 ms of extra cover at 200 kHz.
+QUEUE_COVER_S = 0.05            # s of bursts kept in flight inside the kernel, on top
+                                # of the ~6 ms the USRP buffers itself. Any longer
+                                # stall of this process (ordinary scheduling, no RT
+                                # priority) costs skipped slots. Was a fixed 48
+                                # transfers (~13 ms at 312 kHz); 2026-11-23 a 3-min
+                                # run still had one stall that skipped 1674 slots.
+QUEUE_XFERS_MIN, QUEUE_XFERS_MAX = 48, 256
 LIBUSB_TRANSFER_TYPE_BULK = 2
 # Measured 2026-11-12 with the USRP's own receiver (25 MS/s, 50 MHz clock): a
 # sample needs the gate to stay high for another 33 samples (1.32 us) before it
@@ -283,6 +286,10 @@ def main():
     p.add_argument("--gain", type=float, default=0.0, help="TX gain, dB")
     p.add_argument("--amp", type=float, default=0.7, help="baseband amplitude, 0..1")
     p.add_argument("--duration", type=float, default=0.0, help="seconds, 0 = until Ctrl-C")
+    p.add_argument("--status-max", type=float, default=2000.0,
+                   help="status messages read per second (0 = all of them, the old "
+                        "behaviour). Reading all of them at 200+ kHz made the send loop "
+                        "skip slots.")
     p.add_argument("--fe-gated", action="store_true",
                    help="leave the USRP's own TX driver amp and TRX switch switching with "
                         "every burst (UHD's default). They cannot turn on inside a "
@@ -382,8 +389,19 @@ def main():
           EV_SEQ_BURST: 0, "other": 0}
 
     def reader():
+        # One status message per USB read, one per burst from the radio. At
+        # 200-300 kHz reading them all kept this thread ~35 % busy and fought the
+        # send loop for the GIL and libusb's event lock: the send loop stalled and
+        # had to skip ~3 % of slots. So read at most --status-max messages/s; the
+        # FPGA drops the ones nobody reads (it always did, above ~20 kHz), and the
+        # counters stay a sample. Missing pulses are counted by pi_gate.py.
         buf = (ctypes.c_ubyte * 4096)()
+        n, t0 = 0, time.monotonic()
         while running[0]:
+            if a.status_max > 0 and n >= a.status_max * (time.monotonic() - t0):
+                time.sleep(0.01)
+                continue
+            n += 1
             # buf[6] == 0x50 picks out TX status messages (stream id 0x0050_0000)
             # and ignores replies to our own register writes
             if usb.read(buf) >= 24 and buf[6] == 0x50:
@@ -402,7 +420,11 @@ def main():
     t0 = int(round((dev_now() + START_LEAD) * mcr))            # ticks
     print("[tx] transmitting (packed)... Ctrl-C to stop"
           + (f" (auto-stop after {a.duration:.0f} s)" if a.duration > 0 else ""), flush=True)
-    bufs = [x.reshape(per_xfer, words) for x in usb.make_queue(QUEUE_XFERS, xfer_bytes)]
+    n_queue = int(min(QUEUE_XFERS_MAX,
+                      max(QUEUE_XFERS_MIN, math.ceil(QUEUE_COVER_S / (per_xfer * pri)))))
+    print(f"[tx] {n_queue} USB transfers in flight = {n_queue * per_xfer * pri * 1e3:.0f} ms "
+          f"of bursts queued ahead", flush=True)
+    bufs = [x.reshape(per_xfer, words) for x in usb.make_queue(n_queue, xfer_bytes)]
     for blk in bufs:
         blk[:, 1] = TX_SID
         blk[:, 4:] = payload
@@ -433,7 +455,7 @@ def main():
         blk[:, 2] = (ticks >> 32).astype(np.uint32)
         blk[:, 3] = (ticks & 0xFFFFFFFF).astype(np.uint32)
         usb.submit(slot)
-        slot = (slot + 1) % QUEUE_XFERS
+        slot = (slot + 1) % n_queue
         k += per_xfer
         seq += per_xfer
         usb.pump(0)                          # reap whatever has completed

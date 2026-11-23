@@ -83,7 +83,11 @@ GATE_SEND_CEILING = 8200
 # Above that PRF, per-pulse gating switches to gate_stream.py, which packs many
 # burst packets into each USB transfer. 1575 transfers/s is verified (200 kHz,
 # 0.5 us gate); the cap below is a conservative guess, not a measured limit.
-PACKED_MAX_FRAME = 8176
+PACKED_MAX_FRAME = 8176         # largest single burst packet (UHD's B200 frame size)
+# USB transfer size for gate_stream.py. 16000 B halves the transfers/s; with it
+# (and gate_stream's status-reader limit + 50 ms queue) 0.32 us at 312.5 kHz ran
+# 5 min with 0 skipped slots, 2026-11-23.
+PACKED_XFER_BYTES = 16000
 RF_EXIT_US = 1.48               # gate_stream.RF_EXIT_DELAY
 # Was a 5000/s guess. 0.3 us at 333 kHz needs ~10.1k transfers/s and ran on the
 # scope 2026-11-21 (gate followed every pulse it was looked at); a soak test with
@@ -320,7 +324,7 @@ def validate(p):
             # burst packets into each transfer instead (stock FPGA, verified on
             # hardware 2026-11-12 at 200 kHz), so the limit becomes transfers/s.
             n_gate = max(2, round(gate_us * 1e-6 * TX_RATE))
-            per_xfer = max(1, PACKED_MAX_FRAME // (16 + 4 * n_gate))
+            per_xfer = max(1, PACKED_XFER_BYTES // (16 + 4 * n_gate))
             xfers = out["prf_hz"] / per_xfer
             if xfers > PACKED_XFERS_MAX:
                 return None, (f"{xfers:.0f} USB transfers/s needed (gate of {n_gate} "
@@ -379,7 +383,7 @@ def validate_pi_gate(out, p):
     if fall + 0.05 >= pri:
         return None, (f"Pi gate ends {fall:.2f} us after the trigger but the next trigger comes "
                       f"at {pri:.2f} us. Lower the tail or the PRF.")
-    per_xfer = max(1, PACKED_MAX_FRAME // (16 + 4 * n_burst))
+    per_xfer = max(1, PACKED_XFER_BYTES // (16 + 4 * n_burst))
     if prf / per_xfer > PACKED_XFERS_MAX:
         return None, f"{prf / per_xfer:.0f} USB transfers/s is above {PACKED_XFERS_MAX:.0f}/s"
     out.update(gate=True, gate_kind="pigate", pi_gate=True, pi_lead_pct=lead_pct,
@@ -470,6 +474,8 @@ def _flash_locked(params):
            "--chirp-dir", "down" if params["chirp_dir"] == "down" else "up",
            "--gain", str(params["gain"]),
            "--amp", str(params["amp"])]
+    if packed:
+        cmd += ["--frame-bytes", str(PACKED_XFER_BYTES)]
     if params.get("pi_gate"):
         # shortest burst that lets the whole pulse out; the Pi makes the PA gate
         cmd += ["--zeros-us", f"{params['zeros_us']:.2f}"]
