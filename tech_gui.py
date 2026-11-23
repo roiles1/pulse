@@ -100,6 +100,7 @@ FPGA_PIPE_US = 1.32             # gate_stream.FPGA_TX_PIPE
 PI_RISE_MARGIN_US = 0.08        # gate may not rise earlier than this after the trigger
 PI_PRF_MIN = 1000.0             # packed path; tested 2 kHz .. 333 kHz
 PI_GAP_MIN_US = 0.1             # GPIO_0 must be low this long between bursts
+PI_CAL_US = 2.15                # pi_gate.CAL_US, measured 2026-11-23 against the detector
 
 state = {"tx": None, "params": None, "streaming": False, "pi": None, "pi_error": None}
 hackrf_lock = threading.Lock()
@@ -342,7 +343,7 @@ def validate_pi_gate(out, p):
     try:
         lead_pct = float(p.get("pi_lead_pct", 30))
         tail_pct = float(p.get("pi_tail_pct", 30))
-        cal = float(p.get("pi_cal_us", RF_EXIT_US))
+        cal = float(p.get("pi_cal_us", PI_CAL_US))
         pa_on = float(p.get("pi_pa_on_us", 2.0))
         pa_off = float(p.get("pi_pa_off_us", 0.0))
     except (TypeError, ValueError):

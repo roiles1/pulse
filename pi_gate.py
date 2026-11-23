@@ -42,7 +42,10 @@ TRIG_GPIO = 17                  # header pin 11, input
 GATE_GPIO = 27                  # header pin 13, gate output
 FAKE_GPIO = 22                  # header pin 15, test trigger output
 PIO_HZ = 199.96e6               # measured with `pi_gate.py clock`, 2026-11-14
-CAL_US = 1.48                   # USRP pin rise -> RF at the connector (one scope reading)
+# USRP pin rise -> RF at the detector. 2026-11-23, B206mini (2nd unit) + power detector,
+# 5 us at 2000 MHz, gain 80: RF 0.67 us later than the old 1.48 at both edges.
+# Includes the detector's own delay. Was 1.48 (one reading, 2026-11-12, first unit).
+CAL_US = 2.15
 FPGA_PIPE_US = 1.32             # USRP burst must be pulse + this long
 # Cycles between the trigger edge at the pin and the gate edge at the pin, on top
 # of the programmed count. Input synchronizer + wait + set. Measured with
