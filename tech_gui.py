@@ -105,6 +105,7 @@ PI_RISE_MARGIN_US = 0.16        # gate may not rise earlier than this (pi_gate f
 PI_PRF_MIN = 20.0               # user's choice 2026-11-23 (= 50 us at 0.1 %).
                                 # Scope-tested 20 kHz .. 312.5 kHz so far
 PI_GAP_MIN_US = 0.1             # GPIO_0 must be low this long between bursts
+PI_SHIFT_MAX_US = 5.0           # Gate shift knob range, +- us
 PI_CAL_US = 2.15                # pi_gate.CAL_US, measured 2026-11-23 against the detector
 
 state = {"tx": None, "params": None, "streaming": False, "pi": None, "pi_error": None}
@@ -351,8 +352,11 @@ def validate_pi_gate(out, p):
         cal = float(p.get("pi_cal_us", PI_CAL_US))
         pa_on = float(p.get("pi_pa_on_us", 2.0))
         pa_off = float(p.get("pi_pa_off_us", 0.0))
+        shift = float(p.get("pi_shift_us", 0.0) or 0.0)
     except (TypeError, ValueError):
         return None, "bad Pi gate number"
+    if not (-PI_SHIFT_MAX_US <= shift <= PI_SHIFT_MAX_US):
+        return None, f"Pi gate shift {shift} outside -{PI_SHIFT_MAX_US}..{PI_SHIFT_MAX_US} us"
     for name, v, hi in (("lead", lead_pct, 500), ("tail", tail_pct, 500), ("calibration", cal, 20),
                         ("PA turn-on", pa_on, 20), ("PA turn-off", pa_off, 20)):
         if not (0.0 <= v <= hi):
@@ -364,13 +368,14 @@ def validate_pi_gate(out, p):
     n_p = max(2, int(round(out["pulse_us"] * 1e-6 * TX_RATE)))
     pulse = n_p / TX_RATE * 1e6                       # what the radio really sends
     lead, tail = pulse * lead_pct / 100, pulse * tail_pct / 100
-    n_z = max(0, math.ceil((lead + pa_on - cal + PI_RISE_MARGIN_US) * TX_RATE * 1e-6 - 1e-6))
+    n_z = max(0, math.ceil((lead + pa_on - cal - shift + PI_RISE_MARGIN_US) * TX_RATE * 1e-6
+                           - 1e-6))
     zeros = n_z / TX_RATE * 1e6
     n_burst = n_z + n_p + int(round(FPGA_PIPE_US * 1e-6 * TX_RATE))
     burst = n_burst / TX_RATE * 1e6
     pri = int(round(TX_RATE / prf)) / TX_RATE * 1e6
     rf = zeros + cal
-    rise, fall = rf - lead - pa_on, rf + pulse + tail - pa_off
+    rise, fall = rf - lead - pa_on + shift, rf + pulse + tail - pa_off + shift
     if fall <= rise:
         return None, "Pi gate would end before it starts (PA turn-off too large?)"
     if 16 + 4 * n_burst > PACKED_MAX_FRAME:
@@ -389,6 +394,7 @@ def validate_pi_gate(out, p):
         return None, f"{prf / per_xfer:.0f} USB transfers/s is above {PACKED_XFERS_MAX:.0f}/s"
     out.update(gate=True, gate_kind="pigate", pi_gate=True, pi_lead_pct=lead_pct,
                pi_tail_pct=tail_pct, pi_cal_us=cal, pi_pa_on_us=pa_on, pi_pa_off_us=pa_off,
+               pi_shift_us=shift,
                pulse_q_us=pulse, zeros_us=zeros, burst_us=burst, pri_us=pri,
                pi_rise_us=rise, pi_fall_us=fall, gate_us=fall - rise,
                gate_factor=(fall - rise) / pulse)
@@ -402,7 +408,8 @@ def _start_pi(params):
            "--lead-pct", str(params["pi_lead_pct"]), "--tail-pct", str(params["pi_tail_pct"]),
            "--cal-us", str(params["pi_cal_us"]), "--zeros-us", f"{params['zeros_us']:.2f}",
            "--pa-on-us", str(params["pi_pa_on_us"]),
-           "--pa-off-us", str(params["pi_pa_off_us"])]
+           "--pa-off-us", str(params["pi_pa_off_us"]),
+           "--shift-us", str(params.get("pi_shift_us", 0.0))]
     log = open(PI_GATE_LOG, "w")
     state["pi"] = subprocess.Popen(cmd, cwd=HERE, stdout=log, stderr=log)
     state["pi_error"] = None

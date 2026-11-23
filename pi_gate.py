@@ -396,13 +396,14 @@ def plan(a):
     pulse = a.pulse_us
     lead, tail = pulse * a.lead_pct / 100, pulse * a.tail_pct / 100
     rf_start = a.zeros_us + a.cal_us
-    rise = rf_start - lead - a.pa_on_us              # gate edge at the Pi pin
-    fall = rf_start + pulse + tail - a.pa_off_us
+    shift = getattr(a, "shift_us", 0.0)              # + = whole gate later
+    rise = rf_start - lead - a.pa_on_us + shift      # gate edge at the Pi pin
+    fall = rf_start + pulse + tail - a.pa_off_us + shift
     if rise < DELAY_OVERHEAD / PIO_HZ * 1e6:
         raise SystemExit(f"gate would have to rise {rise:.3f} us after the trigger, i.e. "
                          f"before the trigger itself. Add leading zeros to the USRP burst "
                          f"(--zeros-us at least "
-                         f"{lead + a.pa_on_us - a.cal_us + DELAY_OVERHEAD / PIO_HZ * 1e6 + 0.02:.2f}).")
+                         f"{lead + a.pa_on_us - a.cal_us - shift + DELAY_OVERHEAD / PIO_HZ * 1e6 + 0.02:.2f}).")
     if fall <= rise:
         raise SystemExit("gate would end before it starts (turn-off delay too large?)")
     delay = cycles(rise) - DELAY_OVERHEAD
@@ -570,6 +571,9 @@ def main():
                        help="PA turn-on delay: gate rises this much earlier (datasheet: 2.0)")
         r.add_argument("--pa-off-us", type=float, default=0.0,
                        help="PA turn-off delay: gate falls this much earlier (unknown; 0 = safe)")
+        r.add_argument("--shift-us", type=float, default=0.0,
+                       help="move the whole gate later (+) or earlier (-) against the RF, us; "
+                            "trim to line the PA up with the RF on the scope")
         r.add_argument("--duration", type=float, default=0.0, help="s, 0 = until Ctrl-C")
         if name == "test":
             r.add_argument("--internal", action="store_true",

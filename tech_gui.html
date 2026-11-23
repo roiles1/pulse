@@ -212,6 +212,13 @@
       <div class="row"><label>Calibration</label>
         <input id="pical" type="number" value="2.15" step="0.01" min="0" max="20">
         <span class="unit">µs, USRP pin → RF out</span></div>
+      <div class="row"><label>Gate shift</label>
+        <input id="pishift" type="number" value="0" step="0.005" min="-5" max="5">
+        <span class="unit">µs, + = gate later, − = earlier</span></div>
+      <div class="dutywrap">
+        <input id="pishiftslider" type="range" min="-2" max="2" step="0.005" value="0">
+        <div class="dutyscale"><span>−2 µs (earlier)</span><span>0</span><span>+2 µs (later)</span></div>
+      </div>
       <div class="derived">leading zeros <b id="pizeros">—</b> µs · USRP burst (GPIO_0 high)
         <b id="piburst">—</b> µs · period <b id="piperiod">—</b> µs</div>
       <div class="derived">Pi gate <b id="pigatew">—</b> µs, from <b id="pirise">—</b> to
@@ -483,10 +490,11 @@ function refreshPi(){
   const tail = pulse*(parseFloat($('pitail').value) || 0)/100;
   const ton = parseFloat($('pion').value) || 0, toff = parseFloat($('pioff').value) || 0;
   const cal = parseFloat($('pical').value) || 0;
-  const n_z = Math.max(0, Math.ceil((lead + ton - cal + 0.16)*25 - 1e-6));
+  const shift = Math.max(-5, Math.min(5, parseFloat($('pishift').value) || 0));
+  const n_z = Math.max(0, Math.ceil((lead + ton - cal - shift + 0.16)*25 - 1e-6));
   const zeros = n_z/25, n_burst = n_z + n_p + 33, burst = n_burst/25;
   const pri = Math.round(25e6/prf)/25;
-  const rf = zeros + cal, rise = rf - lead - ton, fall = rf + pulse + tail - toff;
+  const rf = zeros + cal, rise = rf - lead - ton + shift, fall = rf + pulse + tail - toff + shift;
   $('pizeros').textContent = zeros.toFixed(2);
   $('piburst').textContent = burst.toFixed(2);
   $('piperiod').textContent = pri.toFixed(2);
@@ -509,8 +517,16 @@ function refreshPi(){
   if (fall + 0.05 >= pri) err(`gate ends ${fall.toFixed(2)} µs after the trigger, past the next ` +
                               `trigger at ${pri.toFixed(2)} µs. Lower the tail or the PRF.`);
   if (cls !== 'err'){
-    notes.push(`✓ PA on from ${lead.toFixed(3)} µs before to ${tail.toFixed(3)} µs after the RF ` +
-               `(gate leads the RF by ${(rf - rise).toFixed(3)} µs = PA turn-on + lead)`);
+    const pa_before = lead - shift, pa_after = tail + shift;   // PA on-time around the RF
+    notes.push(`✓ PA on from ${pa_before.toFixed(3)} µs before to ${pa_after.toFixed(3)} µs after ` +
+               `the RF (gate leads the RF by ${(rf - rise).toFixed(3)} µs)` +
+               (shift ? ` · shift ${shift > 0 ? '+' : ''}${shift.toFixed(3)} µs` : ''));
+    if (pa_before < 0 || pa_after < 0){
+      notes.push(`⚠ with this shift the PA would ${pa_before < 0 ? 'turn on after the RF starts' :
+                 'turn off before the RF ends'} (by the calibration model). Fine for lining up on ` +
+                 `the scope; not with a PA connected.`);
+      cls = 'warn';
+    }
     if (prf < 20000){ notes.push('⚠ below 20 kHz the Pi gate is not yet scope-tested'); cls = 'warn'; }
     const xf = prf/Math.max(1, Math.floor(16000/(16 + 4*n_burst)));
     if (xf > 5000){
@@ -544,6 +560,11 @@ $('gate').addEventListener('change', () => {
   if ($('gate').checked){ $('pigate').checked = false; refreshPi(); }
 });
 ['pilead','pitail','pion','pioff','pical'].forEach(id => $(id).oninput = refreshPi);
+$('pishift').oninput = () => {
+  $('pishiftslider').value = Math.max(-2, Math.min(2, parseFloat($('pishift').value) || 0));
+  refreshPi();
+};
+$('pishiftslider').oninput = () => { $('pishift').value = (+$('pishiftslider').value).toFixed(3); refreshPi(); };
 
 $('pulse').oninput = () => { refreshDerived(); refreshGate(); refreshPi(); };
 $('duty').addEventListener('input', () => { refreshGate(); refreshPi(); });
@@ -564,7 +585,8 @@ function params(){
           gate_group:+$('gategroup').value, group_period_us:+$('groupperiod').value*1000,
           pi_gate:$('pigate').checked, pi_lead_pct:+$('pilead').value,
           pi_tail_pct:+$('pitail').value, pi_pa_on_us:+$('pion').value,
-          pi_pa_off_us:+$('pioff').value, pi_cal_us:+$('pical').value};
+          pi_pa_off_us:+$('pioff').value, pi_cal_us:+$('pical').value,
+          pi_shift_us:+$('pishift').value};
 }
 function setMsg(text, cls){ const m = $('msg'); m.textContent = text; m.className = cls||''; }
 async function post(path, body){
