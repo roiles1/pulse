@@ -47,10 +47,16 @@ PIO_HZ = 199.96e6               # measured with `pi_gate.py clock`, 2026-11-14
 # Includes the detector's own delay. Was 1.48 (one reading, 2026-11-12, first unit).
 CAL_US = 2.15
 FPGA_PIPE_US = 1.32             # USRP burst must be pulse + this long
+# Trigger filter: after a rising edge the pin must stay high for FILTER_CYCLES
+# (~105 ns, sampled every 10 ns) or it is treated as a spike and ignored. Real
+# USRP bursts are >= 1.6 us high. Added 2026-11-23 after the Pi counted up to
+# ~970 extra trigger edges in a 5-minute run (noise on the pin 11 wire).
+FILTER_K = 9                            # y loop count: FILTER_CYCLES = 1 + 2*(K+1)
+FILTER_CYCLES = 1 + 2 * (FILTER_K + 1)
 # Cycles between the trigger edge at the pin and the gate edge at the pin, on top
-# of the programmed count. Input synchronizer + wait + set. Measured with
-# `test --check` (see GATE_* in the README); used to make the delay exact.
-DELAY_OVERHEAD = 8
+# of the programmed count. Input synchronizer + wait + set (8, measured with
+# `test --check`) plus the filter; used to make the delay exact.
+DELAY_OVERHEAD = 8 + FILTER_CYCLES
 WIDTH_OVERHEAD = 3              # set 1, mov, final loop pass
 
 # ---- ioctl numbers (rp1_pio_if.h) ----
@@ -101,20 +107,41 @@ def jmp_xdec(addr):
     return 0x0040 | addr
 
 
+def jmp_ydec(addr):
+    return 0x0080 | addr
+
+
+def jmp_pin(addr):
+    return 0x00C0 | addr
+
+
+def jmp(addr):
+    return 0x0000 | addr
+
+
+def set_y(v):
+    return 0xE040 | v
+
+
 def wait_gpio(level, gpio):
     return 0x2000 | (level << 7) | gpio
 
 
 # Gate generator. ISR = delay count, OSR = width count (loaded before start).
+# jmp_pin = the trigger pin (for the spike filter).
 GATE_PROG = [
     MOV_X_ISR,          # 0  x = delay count
     WAIT0_PIN0,         # 1  trigger low first (a stuck-high pin never fires a gate)
     WAIT1_PIN0,         # 2  rising edge
-    jmp_xdec(3),        # 3  delay: count + 1 cycles
-    SET_PINS_1,         # 4  gate high
-    MOV_X_OSR,          # 5  x = width count
-    jmp_xdec(6),        # 6  width
-    SET_PINS_0,         # 7  gate low, wrap to 0
+    set_y(FILTER_K),    # 3  filter: pin must stay high FILTER_CYCLES
+    jmp_pin(6),         # 4    still high -> keep counting
+    jmp(2),             # 5    went low: a spike, wait for the next rise
+    jmp_ydec(4),        # 6    sample again every 2 cycles
+    jmp_xdec(7),        # 7  delay: count + 1 cycles
+    SET_PINS_1,         # 8  gate high
+    MOV_X_OSR,          # 9  x = width count
+    jmp_xdec(10),       # 10 width
+    SET_PINS_0,         # 11 gate low, wrap to 0
 ]
 # Test trigger (no USRP): high ISR+3 cycles, low OSR+3 cycles, forever.
 FAKE_PROG = [SET_PINS_1, MOV_X_ISR, jmp_xdec(2), SET_PINS_0, MOV_X_OSR, jmp_xdec(5)]
@@ -301,7 +328,7 @@ def start_gate(pio, sm, in_gpio, delay, width):
     pio.claim(sm)
     pio.output(sm, GATE_GPIO)
     pio.init(sm, off, sm_config(off, 0, len(GATE_PROG) - 1, in_base=in_gpio,
-                                set_base=GATE_GPIO, set_count=1))
+                                set_base=GATE_GPIO, set_count=1, jmp_pin=in_gpio))
     pio.load_isr_osr(sm, delay, width)
     return off
 
@@ -374,7 +401,8 @@ def plan(a):
     if rise < DELAY_OVERHEAD / PIO_HZ * 1e6:
         raise SystemExit(f"gate would have to rise {rise:.3f} us after the trigger, i.e. "
                          f"before the trigger itself. Add leading zeros to the USRP burst "
-                         f"(--zeros-us at least {lead + a.pa_on_us - a.cal_us + 0.05:.2f}).")
+                         f"(--zeros-us at least "
+                         f"{lead + a.pa_on_us - a.cal_us + DELAY_OVERHEAD / PIO_HZ * 1e6 + 0.02:.2f}).")
     if fall <= rise:
         raise SystemExit("gate would end before it starts (turn-off delay too large?)")
     delay = cycles(rise) - DELAY_OVERHEAD
@@ -433,6 +461,8 @@ def run(a, fake):
     in_gpio = FAKE_GPIO if (fake and a.internal) else TRIG_GPIO
     if fake:
         trig_hi = a.zeros_us + a.pulse_us + FPGA_PIPE_US      # what the USRP pin would do
+        if a.trig_high_us:
+            trig_hi = a.trig_high_us                          # e.g. a short spike
         print(f"[test] fake USRP trigger on GPIO{FAKE_GPIO} (pin 15): high {trig_hi:.3f} us "
               f"every {period:.3f} us; gate input GPIO{in_gpio}")
     else:
@@ -545,6 +575,9 @@ def main():
             r.add_argument("--internal", action="store_true",
                            help="gate reads GPIO22 directly (no jumper needed)")
             r.add_argument("--check", action="store_true", help="measure edges inside the Pi")
+            r.add_argument("--trig-high-us", type=float, default=0.0,
+                           help="fake trigger high time instead of a USRP-like burst "
+                                "(e.g. 0.05 to check that spikes are ignored)")
             r.add_argument("--gap-test", action="store_true",
                            help="pause the fake trigger once to prove gaps are counted")
     a = ap.parse_args()

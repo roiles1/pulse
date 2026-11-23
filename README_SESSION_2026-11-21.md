@@ -90,6 +90,21 @@ CH1 = Pi gate (pin 13), CH2 = detector. Lead and tail 30 %, PA turn-on 2 us.
 - The trigger-gate figure in the once-a-second lines drifts by tens at high
   PRF because the counters are read one after the other; use the final line.
 
+## Trigger spike filter (23 Nov 2026)
+
+The PIO gate program now accepts a trigger only if pin 11 stays high for about
+105 ns (21 cycles, sampled every 10 ns); otherwise it goes back to waiting for
+the next rise. The delay is compensated (DELAY_OVERHEAD 8 -> 29 cycles), so the
+gate edges are where they were. Bench test, fake trigger inside the Pi:
+
+- timing: rise 2000 ns (asked 2000), width 600 ns, 20/20 captures;
+- 50 ns and 90 ns spikes at 333 kHz: 0 gates; 150 ns pulses: all gated.
+
+The trigger counter (SM1) still counts every raw edge, so in `run` mode
+"trigger-gate" now shows the spikes that were ignored. The earliest possible
+gate is 0.145 us after the trigger, so the GUI adds 0.16 us when it works out
+the leading zeros. Not yet re-checked on the scope with the USRP.
+
 ## Not done yet
 
 - Read the gate widths for the zeros cases (expected 82 µs and 2.6 µs).

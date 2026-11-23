@@ -483,7 +483,7 @@ function refreshPi(){
   const tail = pulse*(parseFloat($('pitail').value) || 0)/100;
   const ton = parseFloat($('pion').value) || 0, toff = parseFloat($('pioff').value) || 0;
   const cal = parseFloat($('pical').value) || 0;
-  const n_z = Math.max(0, Math.ceil((lead + ton - cal + 0.08)*25 - 1e-6));
+  const n_z = Math.max(0, Math.ceil((lead + ton - cal + 0.16)*25 - 1e-6));
   const zeros = n_z/25, n_burst = n_z + n_p + 33, burst = n_burst/25;
   const pri = Math.round(25e6/prf)/25;
   const rf = zeros + cal, rise = rf - lead - ton, fall = rf + pulse + tail - toff;
