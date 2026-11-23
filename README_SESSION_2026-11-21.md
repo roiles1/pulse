@@ -105,6 +105,20 @@ The trigger counter (SM1) still counts every raw edge, so in `run` mode
 gate is 0.145 us after the trigger, so the GUI adds 0.16 us when it works out
 the leading zeros. Not yet re-checked on the scope with the USRP.
 
+## Fastest case, tight gate (23 Nov 2026, with the filter)
+
+0.32 us pulse at 312.5 kHz (10 %), lead/tail 30 %, PA turn-on 2 us and
+**turn-off 2 us** (the user's rule; not in the datasheet), zeros 0.12 us,
+`--frame-bytes 16000`. Scope at 500 ns/div: gate 0.50 us every 3.19 us (asked
+0.51 / 3.2); gate rise -> RF start 2.07 us (2.10); gate fall -> RF start
+1.57 us (1.59); RF end -> next gate 0.82 us (0.78). The whole gate ends before
+its RF pulse, as the 2 us rule requires. Pi: triggers = gates. USRP still
+skips ~3 % of slots at this rate even with 16000-byte transfers (no RF, no gate
+for those).
+
+5 us with the filter, 5.4 min: 6,293,180 sent, 0 skipped, 6,293,181 triggers
+and gates; scope lead about 3.6 us, tail about 1.5 us.
+
 ## Not done yet
 
 - Read the gate widths for the zeros cases (expected 82 µs and 2.6 µs).
