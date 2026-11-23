@@ -60,10 +60,38 @@ PIO clock 199.96–199.99 MHz. Bench test (fake trigger) inside the Pi: rise
 1330 ns and width 600 ns, 20/20 captures identical. Gap counter: a 50 ms
 trigger pause counted 1.
 
+## Gate vs RF, 23 Nov 2026 (power detector, second B206mini)
+
+USRP TX straight into the power detector, 2000 MHz up-chirp, gain 80; scope
+CH1 = Pi gate (pin 13), CH2 = detector. Lead and tail 30 %, PA turn-on 2 us.
+
+- With cal 1.48 the RF came **0.67 us late** at both edges (5 us pulse: gate
+  rise -> RF 4.15-4.2 us instead of 3.5; RF end -> gate fall 0.83-0.87 instead
+  of 1.5). **Calibration is now 2.15 us** (pi_gate.CAL_US and the GUI default).
+  It includes the detector's delay and is for this USRP unit.
+- With cal 2.15, read from scope photos (about +-0.1 us):
+
+| Pulse (sent) | PRF | Gate rise -> RF start (target) | RF end -> gate fall (target) | Gate width |
+|---|---|---|---|---|
+| 5 us | 20 kHz | 3.53-3.56 (3.5) | 1.49-1.6 (1.5) | 10.0 |
+| 1 us | 100 kHz | 2.25-2.32 (2.3) | 0.27-0.4 (0.3) | 3.64 (3.6) |
+| 0.48 us | 208.3 kHz | about 2.1 (2.14) | about 0.18 (0.14) | 2.74 (2.77) |
+
+- Counts (Pi vs pulses the USRP really sent = bursts - skipped slots):
+  5 us, 11 min: 13,161,530 sent, 13,161,535 gates, 13,161,554 triggers.
+  1 us, 2.4 min: 13,375,230 sent, 13,375,231 triggers and gates.
+  No sent pulse without a gate in the totals. The extra triggers (up to ~970
+  in one 5-min run, often while probes were being moved) are spikes on the
+  pin 11 wire: they make a gate with no RF. A spike just before a real pulse
+  could hide that pulse (the gate program is busy), so a 100 ns trigger filter
+  in the PIO and a short wire with ground beside it are still to do.
+- At 208 kHz the host skipped ~3.6 % of slots (USB/host limit); skipped
+  slots have no RF and no gate. Try `--frame-bytes 16000`.
+- The trigger-gate figure in the once-a-second lines drifts by tens at high
+  PRF because the counters are read one after the other; use the final line.
+
 ## Not done yet
 
-- **Gate vs RF.** Needs the detector. Re-measure the 1.48 µs and enter it as
-  the calibration.
 - Read the gate widths for the zeros cases (expected 82 µs and 2.6 µs).
 - 5-minute run at 312–333 kHz: gates = triggers, gaps 0.
 - Jitter (scope persistence); expected about ±5 ns.
