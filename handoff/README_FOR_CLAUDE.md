@@ -570,3 +570,169 @@ Tags: `daniel_1`, `stable_v1`, `stable_v2`. Commits were made as
 * **PIO / SM:** RP1 programmable I/O block / state machine on the Pi 5.
 * **Skipped slots / resync:** pulses the host could not queue in time; no RF, no gate.
 * **Gap:** a missing trigger counted by the Pi.
+
+---
+
+## 16. Photo gallery
+
+Each photo with its settings and readings (same as the table in §10.2). CH1 yellow = Pi gate (pin 13), CH2 green = RF power detector.
+
+### Photo 1: `01_5us_20kHz_cal1.48_10usdiv_gate_vs_rf_first.jpg`
+
+![Photo 1](photos/01_5us_20kHz_cal1.48_10usdiv_gate_vs_rf_first.jpg)
+
+**Settings:** 5 µs @20 kHz, gain 80, CAL 1.48, zeros 2.12, turn-on 2; 10 µs/div
+
+**Readings:** First gate-vs-RF with the detector. Gate 9.996 µs (cursors). RF starts ≈4.0–4.2 µs after gate rise (expected 3.5) and ends ≈0.7 µs before gate fall (expected 1.5): RF ~0.6 µs late.
+
+### Photo 2: `02_5us_20kHz_cal1.48_2usdiv_rf_0.67us_late.jpg`
+
+![Photo 2](photos/02_5us_20kHz_cal1.48_2usdiv_rf_0.67us_late.jpg)
+
+**Settings:** same, 2 µs/div
+
+**Readings:** Cursors 4.94 µs = RF width. Gate rise→RF ≈4.16 µs, RF end→gate fall ≈0.83 µs.
+
+### Photo 3: `03_5us_20kHz_cal1.48_2usdiv_detector_recovery.jpg`
+
+![Photo 3](photos/03_5us_20kHz_cal1.48_2usdiv_detector_recovery.jpg)
+
+**Settings:** same
+
+**Readings:** Gate rise→RF ≈4.2 µs, tail ≈0.87 µs. Cursors 4.4 µs = detector **recovery** after the RF (not RF). → RF 0.67 µs later than CAL 1.48 on both edges ⇒ **CAL = 2.15**.
+
+### Photo 4: `04_5us_20kHz_cal2.15_2usdiv_lead3.5_tail1.5.jpg`
+
+![Photo 4](photos/04_5us_20kHz_cal2.15_2usdiv_lead3.5_tail1.5.jpg)
+
+**Settings:** CAL 2.15, zeros 1.44
+
+**Readings:** Gate rise→RF ≈3.56 µs (target 3.5), RF end→gate fall ≈1.6 µs (1.5).
+
+### Photo 5: `05_5us_20kHz_cal2.15_2usdiv_rf_width_4.96us.jpg`
+
+![Photo 5](photos/05_5us_20kHz_cal2.15_2usdiv_rf_width_4.96us.jpg)
+
+**Settings:** same
+
+**Readings:** Cursors 4.96 µs RF width. Lead ≈3.53, tail ≈1.49. **Calibration confirmed.**
+
+### Photo 6: `06_1us_100kHz_cal2.15_2usdiv_lead2.3_tail0.3.jpg`
+
+![Photo 6](photos/06_1us_100kHz_cal2.15_2usdiv_lead2.3_tail0.3.jpg)
+
+**Settings:** 1 µs @100 kHz, zeros 0.24
+
+**Readings:** Gate 3.64 µs (3.6), lead 2.25–2.32 (2.3), tail 0.27–0.4 (0.3). Cursors 6.42 µs = gate low time. V-shaped detector (short pulse).
+
+### Photo 7: `07_0.48us_208kHz_cal2.15_1usdiv_lead2.1_tail0.18.jpg`
+
+![Photo 7](photos/07_0.48us_208kHz_cal2.15_1usdiv_lead2.1_tail0.18.jpg)
+
+**Settings:** 0.48 µs @208.3 kHz, zeros 0.08
+
+**Readings:** Gate 2.74 µs (cursors; 2.77). Lead ≈2.07–2.11 (2.14), tail ≈0.18 (0.14).
+
+### Photo 8: `08_5us_filter_10usdiv_gate9.8us.jpg`
+
+![Photo 8](photos/08_5us_filter_10usdiv_gate9.8us.jpg)
+
+**Settings:** 5 µs, **spike filter**, zeros 1.52
+
+**Readings:** Cursors 9.8 µs (gate). Lead ≈3.4, tail ≈1.4 at 10 µs/div.
+
+### Photo 9: `09_5us_filter_10usdiv_rf_end_to_recovery.jpg`
+
+![Photo 9](photos/09_5us_filter_10usdiv_rf_end_to_recovery.jpg)
+
+**Settings:** same
+
+**Readings:** Lead ≈3.7, tail ≈1.4; cursors 5.6 µs = RF end → detector recovered.
+
+### Photo 10: `10_5us_filter_2usdiv_lead3.6_tail1.5.jpg`
+
+![Photo 10](photos/10_5us_filter_2usdiv_lead3.6_tail1.5.jpg)
+
+**Settings:** same, 2 µs/div
+
+**Readings:** Lead ≈3.6 (3.5), tail ≈1.5 (1.5), cursors 10.2 µs gate. **Filter does not move the gate.**
+
+### Photo 11: `11_0.32us_312kHz_tight_gate_500nsdiv.jpg`
+
+![Photo 11](photos/11_0.32us_312kHz_tight_gate_500nsdiv.jpg)
+
+**Settings:** 0.32 µs @312.5 kHz, turn-on 2, **turn-off 2**, zeros 0.12, gain 80
+
+**Readings:** Tight gate: 0.50 µs (0.51) every 3.19 µs; gate rise→RF 2.07 µs (2.10); gate ends 1.57 µs before RF starts; RF end→next gate 0.82 µs. Whole gate precedes its RF, by design.
+
+### Photo 12: `12_0.32us_312kHz_tight_gate_from_GUI_1usdiv.jpg`
+
+![Photo 12](photos/12_0.32us_312kHz_tight_gate_from_GUI_1usdiv.jpg)
+
+**Settings:** same, started **from the GUI**
+
+**Readings:** Gate ≈0.52 µs, gate→RF ≈2.1 µs. GUI = command line.
+
+### Photo 13: `13_0.32us_312kHz_from_GUI_500nsdiv_detector_sawtooth.jpg`
+
+![Photo 13](photos/13_0.32us_312kHz_from_GUI_500nsdiv_detector_sawtooth.jpg)
+
+**Settings:** same
+
+**Readings:** Detector sawtooth: fast drop on RF, slow recovery into 1 MΩ never completes in 3.2 µs (§11.9). Not an RF problem.
+
+### Photo 14: `14_2us_5kHz_shift0_lead2.6_tail0.6.jpg`
+
+![Photo 14](photos/14_2us_5kHz_shift0_lead2.6_tail0.6.jpg)
+
+**Settings:** 2 µs @1 % (5 kHz), turn-on 2, turn-off 0, **shift 0**, gain 80, CH2 inverted
+
+**Readings:** Gate ≈5.1 µs (5.2), gate→RF ≈2.56 µs (2.6), tail ≈0.55 µs (0.6).
+
+### Photo 15: `15_2us_5kHz_shift+2_lead0.6.jpg`
+
+![Photo 15](photos/15_2us_5kHz_shift+2_lead0.6.jpg)
+
+**Settings:** same, **shift +2**
+
+**Readings:** Gate→RF ≈0.45 µs (0.6), gate falls ≈2.6 µs after RF end (2.6). **Shift knob works.**
+
+### Photo 16: `16_2us_5kHz_shift-2_lead4.6.jpg`
+
+![Photo 16](photos/16_2us_5kHz_shift-2_lead4.6.jpg)
+
+**Settings:** same, **shift −2**
+
+**Readings:** Gate→RF ≈4.5 µs (4.6), gate falls ≈1.3 µs before RF end (1.4).
+
+### Photo 17: `17_2us_5kHz_pa_on2_off0_before_pa_tuning.jpg`
+
+![Photo 17](photos/17_2us_5kHz_pa_on2_off0_before_pa_tuning.jpg)
+
+**Settings:** 2 µs @5 kHz, turn-on 2, turn-off 0, shift 0
+
+**Readings:** Gate opens 2.6 µs before RF, closes 0.6 µs after. The user then asked for the gate to be only 30 % each side of the RF.
+
+### Photo 18: `18_spectrum_PA_output_10GHz_20MHz_stable_v2.jpg`
+
+![Photo 18](photos/18_spectrum_PA_output_10GHz_20MHz_stable_v2.jpg)
+
+**Settings:** stable_v2 with the PA
+
+**Readings:** HP analyser: centre 10.000 GHz, span 100 MHz, RBW/VBW 3 MHz, ref 19 dBm, att 30 dB, peak detector. ~20 MHz wide chirp spectrum (fine lines = pulsed signal), top ≈ −5 dBm on the display.
+
+### Photo 19: `19_GUI_pi_gate_section_stable_v2.jpg`
+
+![Photo 19](photos/19_GUI_pi_gate_section_stable_v2.jpg)
+
+**Settings:** stable_v2
+
+**Readings:** Page: lead 30, tail 30, turn-on 0, turn-off 0, CAL 2.15, shift 0 → zeros 0.00, USRP burst 3.32 µs, period 200 µs, Pi gate 3.200 µs from 1.550 to 4.750 µs after GPIO_0, RF expected 2.150 µs, "PA on 0.600 µs before to 0.600 µs after".
+
+### Photo 20: `20_GUI_top_stable_v2_transmitting.jpg`
+
+![Photo 20](photos/20_GUI_top_stable_v2_transmitting.jpg)
+
+**Settings:** stable_v2
+
+**Readings:** Page top: TRANSMITTING, 2000 MHz, up-chirp, 20 MHz, pulse 2 µs, duty 1 %, PRF 5000 Hz, gain 70, amp 0.7, Pi gate ticked, USRP gate unticked.
