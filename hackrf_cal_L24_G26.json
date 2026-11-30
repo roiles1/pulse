@@ -1,0 +1,263 @@
+{
+  "lna": 24,
+  "vga": 26,
+  "amp": 0,
+  "rate": 10000000.0,
+  "siggen_dbm": -50.0,
+  "loss_db": 0.0,
+  "note": "dBm_at_HackRF_input = dBFS (tone power, full scale=1) + offset_db. Interpolate linearly ONLY within a band; never across the HackRF path edges at 2170 MHz and 2740 MHz (offset steps ~11-12 dB there).",
+  "created": "2026-11-26 12:25",
+  "points": [
+    {
+      "freq_mhz": 70.0,
+      "dbfs": -26.37,
+      "offset_db": -23.63,
+      "snr_db": 56.7,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 100.0,
+      "dbfs": -26.23,
+      "offset_db": -23.77,
+      "snr_db": 57.3,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 200.0,
+      "dbfs": -25.69,
+      "offset_db": -24.31,
+      "snr_db": 58.3,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 300.0,
+      "dbfs": -25.55,
+      "offset_db": -24.45,
+      "snr_db": 58.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 433.0,
+      "dbfs": -25.75,
+      "offset_db": -24.25,
+      "snr_db": 58.2,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 500.0,
+      "dbfs": -25.64,
+      "offset_db": -24.36,
+      "snr_db": 58.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 700.0,
+      "dbfs": -25.44,
+      "offset_db": -24.56,
+      "snr_db": 58.6,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 900.0,
+      "dbfs": -25.23,
+      "offset_db": -24.77,
+      "snr_db": 58.8,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1000.0,
+      "dbfs": -25.03,
+      "offset_db": -24.97,
+      "snr_db": 59.0,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1200.0,
+      "dbfs": -24.54,
+      "offset_db": -25.46,
+      "snr_db": 59.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1400.0,
+      "dbfs": -24.77,
+      "offset_db": -25.23,
+      "snr_db": 59.1,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1500.0,
+      "dbfs": -24.16,
+      "offset_db": -25.84,
+      "snr_db": 59.7,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1600.0,
+      "dbfs": -22.63,
+      "offset_db": -27.37,
+      "snr_db": 61.2,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1700.0,
+      "dbfs": -23.35,
+      "offset_db": -26.65,
+      "snr_db": 60.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1800.0,
+      "dbfs": -24.48,
+      "offset_db": -25.52,
+      "snr_db": 59.3,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 1900.0,
+      "dbfs": -24.65,
+      "offset_db": -25.35,
+      "snr_db": 59.2,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2000.0,
+      "dbfs": -24.83,
+      "offset_db": -25.17,
+      "snr_db": 58.9,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2100.0,
+      "dbfs": -25.02,
+      "offset_db": -24.98,
+      "snr_db": 58.7,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2150.0,
+      "dbfs": -25.34,
+      "offset_db": -24.66,
+      "snr_db": 58.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2175.0,
+      "dbfs": -14.36,
+      "offset_db": -35.64,
+      "snr_db": 70.0,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2200.0,
+      "dbfs": -13.73,
+      "offset_db": -36.27,
+      "snr_db": 70.5,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2300.0,
+      "dbfs": -13.7,
+      "offset_db": -36.3,
+      "snr_db": 70.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2450.0,
+      "dbfs": -13.44,
+      "offset_db": -36.56,
+      "snr_db": 70.5,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2600.0,
+      "dbfs": -13.38,
+      "offset_db": -36.62,
+      "snr_db": 70.6,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2700.0,
+      "dbfs": -13.71,
+      "offset_db": -36.29,
+      "snr_db": 70.3,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2735.0,
+      "dbfs": -14.87,
+      "offset_db": -35.13,
+      "snr_db": 69.1,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2745.0,
+      "dbfs": -27.04,
+      "offset_db": -22.96,
+      "snr_db": 57.1,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 2870.0,
+      "dbfs": -26.54,
+      "offset_db": -23.46,
+      "snr_db": 57.4,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    },
+    {
+      "freq_mhz": 3000.0,
+      "dbfs": -28.85,
+      "offset_db": -21.15,
+      "snr_db": 55.0,
+      "siggen_dbm": -50.0,
+      "loss_db": 0.0
+    }
+  ],
+  "bands_mhz": {
+    "low_mixer": [
+      0,
+      2170
+    ],
+    "bypass": [
+      2170,
+      2740
+    ],
+    "high_mixer": [
+      2740,
+      6000
+    ]
+  },
+  "valid_range_mhz": [
+    70,
+    3000
+  ],
+  "sig_gen_level_dbm": -50.0
+}

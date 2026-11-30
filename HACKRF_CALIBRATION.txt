@@ -1,0 +1,57 @@
+HackRF CALIBRATION TABLE
+=========================
+HackRF serial : ...29835dd7   firmware 2024.02.1
+Gains         : LNA 24 dB, VGA 26 dB, RF amp OFF
+Sample rate   : 10 MS/s (tone measured 1 MHz off center)
+Reference     : signal generator, CW, -50.0 dBm, cable loss 0 dB (not corrected)
+Measured      : 2026-11-26 12:25
+
+HOW TO USE
+  Power at HackRF input (dBm) = reading (dBFS) + OFFSET
+  Example at 2000 MHz: -30 dBFS + (-25.17) = -55.2 dBm
+  Between points: interpolate linearly, but ONLY within the same band.
+  The level jumps ~11-12 dB at 2170 MHz and 2740 MHz (HackRF RF path change).
+  Valid only for LNA 24 / VGA 26 / amp OFF, and only 70 - 3000 MHz.
+  Accuracy target: +/-0.5 dB.
+
+   Freq MHz | Offset dB | Read dBFS | SNR dB | Band
+  ----------+-----------+-----------+--------+-------
+         70 |    -23.63 |    -26.37 |   56.7 | low
+        100 |    -23.77 |    -26.23 |   57.3 | low
+        200 |    -24.31 |    -25.69 |   58.3 | low
+        300 |    -24.45 |    -25.55 |   58.4 | low
+        433 |    -24.25 |    -25.75 |   58.2 | low
+        500 |    -24.36 |    -25.64 |   58.4 | low
+        700 |    -24.56 |    -25.44 |   58.6 | low
+        900 |    -24.77 |    -25.23 |   58.8 | low
+       1000 |    -24.97 |    -25.03 |   59.0 | low
+       1200 |    -25.46 |    -24.54 |   59.4 | low
+       1400 |    -25.23 |    -24.77 |   59.1 | low
+       1500 |    -25.84 |    -24.16 |   59.7 | low
+       1600 |    -27.37 |    -22.63 |   61.2 | low
+       1700 |    -26.65 |    -23.35 |   60.4 | low
+       1800 |    -25.52 |    -24.48 |   59.3 | low
+       1900 |    -25.35 |    -24.65 |   59.2 | low
+       2000 |    -25.17 |    -24.83 |   58.9 | low
+       2100 |    -24.98 |    -25.02 |   58.7 | low
+       2150 |    -24.66 |    -25.34 |   58.4 | low
+  - - - - - band edge (offset steps) - - - - -
+       2175 |    -35.64 |    -14.36 |   70.0 | bypass
+       2200 |    -36.27 |    -13.73 |   70.5 | bypass
+       2300 |    -36.30 |    -13.70 |   70.4 | bypass
+       2450 |    -36.56 |    -13.44 |   70.5 | bypass
+       2600 |    -36.62 |    -13.38 |   70.6 | bypass
+       2700 |    -36.29 |    -13.71 |   70.3 | bypass
+       2735 |    -35.13 |    -14.87 |   69.1 | bypass
+  - - - - - band edge (offset steps) - - - - -
+       2745 |    -22.96 |    -27.04 |   57.1 | high
+       2870 |    -23.46 |    -26.54 |   57.4 | high
+       3000 |    -21.15 |    -28.85 |   55.0 | high
+
+NOTES
+  - 1600 MHz: real ~2 dB hump (1500-1800), re-measured, repeatable within 0.07 dB.
+  - 2745-3000 MHz is not linear (dip at 2870). 2870->3000 rises 2.3 dB; a 2935 MHz
+    point was planned but not measured -> expect up to ~1 dB error in 2870-3000.
+  - NOT YET MEASURED: 2935, 3500, 4000, 4500, 5000, 5500, 6000 MHz.
+  - Cable loss assumed 0 dB. If known, SUBTRACT it from every offset (offset_true = offset - loss).
+  - Re-run for other gains:  python3 hackrf_cal.py --lna X --vga Y
