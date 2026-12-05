@@ -36,7 +36,10 @@ legend{font-size:12px;color:var(--mute);padding:0 4px}
 .kv{font-size:12px;color:var(--mute)}
 .kv b{color:var(--ink);font-weight:600}
 .msg{font-size:12px;min-height:16px}
-.msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
+.msg.err{color:var(--bad)} .msg.ok{color:var(--ok)} .msg.warn{color:var(--warn)}
+.dirty{border-color:var(--warn)!important;box-shadow:0 0 0 1px var(--warn)}
+button.save{font-weight:600}
+input.key{font:12px ui-monospace,Menlo,monospace;width:100%}
 .log{height:280px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:5px;background:var(--bg)}
 .e{padding:5px 8px;border-radius:6px;max-width:92%;word-break:break-word;font-size:13px}
 .e .t{font-size:10px;color:var(--mute);margin-right:6px;font-variant-numeric:tabular-nums}
@@ -84,17 +87,27 @@ legend{font-size:12px;color:var(--mute);padding:0 4px}
       <span class="kv" data-k="ver"></span>
     </div>
     <fieldset>
-      <legend>Radio settings (config mode)</legend>
+      <legend>Radio settings</legend>
       <div class="row">
-        <label>Channel <select data-k="ch"></select></label>
-        <label>Air rate <select data-k="rate"></select></label>
-        <label>Power <select data-k="pwr"></select></label>
-        <label>NET ID <input data-k="net" size="9" maxlength="8" placeholder="00000000"></label>
+        <label>Band <select data-k="band" data-f>
+          <option value="1">433 MHz</option><option value="2">470 MHz</option>
+          <option value="3">868 MHz</option><option value="4">915 MHz</option></select></label>
+        <label>Channel <select data-k="ch" data-f></select></label>
+        <label>Air rate <select data-k="rate" data-f></select></label>
+        <label>Power <select data-k="pwr" data-f></select></label>
       </div>
+      <div class="row">
+        <label>NET ID <input data-k="net" data-f size="9" maxlength="8" placeholder="00000000"></label>
+        <label>NODE ID <input data-k="node" data-f size="5" maxlength="4" placeholder="000A"></label>
+        <label>MESH <select data-k="mesh" data-f><option value="0">off</option><option value="1">on</option></select></label>
+        <label>Node mode <select data-k="nmode" data-f><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
+        <label>AES <select data-k="aes" data-f><option value="0">off</option><option value="1">on</option></select></label>
+      </div>
+      <label>AES key (32 hex) <input class="key" data-k="key" data-f maxlength="47" placeholder="000102030405060708090A0B0C0D0E0F"></label>
       <div class="kv" data-k="info">Not read yet</div>
       <div class="row">
-        <button data-k="read">Read</button>
-        <button data-k="apply">Apply</button>
+        <button class="primary save" data-k="save" title="Write these settings to the module (switches to config and back automatically)">💾 Save to module</button>
+        <button data-k="read" title="Load the module's current settings (discards unsaved changes)">⟲ Read from module</button>
         <button data-k="rssi">RSSI</button>
       </div>
       <div class="msg" data-k="cfgmsg"></div>
@@ -153,19 +166,18 @@ function build(side){
       await poll();
     }catch(e){toast(e.message)}
   };
-  const setMode=mode=>async()=>{try{await api('/api/mode',{side,mode});await poll();if(mode==='config')await read(side)}catch(e){toast(e.message);poll()}};
+  const setMode=mode=>async()=>{try{await api('/api/mode',{side,mode});await poll();if(mode==='config')await read(side,false)}catch(e){toast(e.message);poll()}};
   $(el,'mcfg').onclick=setMode('config');
   $(el,'mdata').onclick=setMode('data');
-  $(el,'read').onclick=()=>read(side);
-  $(el,'apply').onclick=async()=>{
-    const net=$(el,'net').value.trim()||'00000000';
-    if(!/^[0-9a-fA-F]{8}$/.test(net)){cfgMsg(side,'NET ID must be 8 hex digits','err');return}
-    cfgMsg(side,'Writing…');
-    try{
-      const j=await api('/api/write',{side,params:{channel:+$(el,'ch').value,rate:+$(el,'rate').value,power:+$(el,'pwr').value,net_id:net}});
-      showParams(side,j); cfgMsg(side,'Saved ✓','ok');
-    }catch(e){cfgMsg(side,e.message,'err')}
-  };
+  $(el,'read').onclick=()=>read(side,true);
+  el.querySelectorAll('[data-f]').forEach(f=>{
+    const ev=f.tagName==='SELECT'?'change':'input';
+    f.addEventListener(ev,()=>{
+      if(f===$(el,'band')) fillChannels($(el,'ch'),+f.value,+$(el,'ch').value);
+      markDirty(side);
+    });
+  });
+  $(el,'save').onclick=()=>save(side);
   $(el,'rssi').onclick=async()=>{try{const j=await api('/api/rssi',{side});cfgMsg(side,`RSSI ${j.rssi} dBm`,'ok')}catch(e){cfgMsg(side,e.message,'err')}};
   const send=async()=>{
     const t=$(el,'txt'); if(!t.value) return;
@@ -179,16 +191,55 @@ function build(side){
   $(el,'txt').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
 }
 
-function showParams(side,j){
-  const el=S[side].el,p=j.params,i=j.info; S[side].params=p; S[side].band=p.band;
-  fillChannels($(el,'ch'),p.band,p.channel);
+const FIELDS={band:'band',ch:'channel',rate:'rate',pwr:'power',net:'net_id',node:'node_id',mesh:'mesh',nmode:'node_mode',aes:'aes',key:'key'};
+function markDirty(side){
+  const el=S[side].el,p=S[side].params; let n=0;
+  for(const [k,pk] of Object.entries(FIELDS)){
+    const f=$(el,k); const v=String(f.value).replace(/\s/g,'').toUpperCase();
+    const d=!!p&&v!==String(p[pk]).toUpperCase(); f.classList.toggle('dirty',d); n+=d;
+  }
+  S[side].dirty=n>0;
+  if(n) cfgMsg(side,`${n} unsaved change${n>1?'s':''}: press 💾 Save to module`,'warn');
+  else if(p) cfgMsg(side,'');
+}
+function collect(side){
+  const el=S[side].el,v=k=>$(el,k).value.replace(/\s/g,'');
+  const net=v('net')||'00000000', node=v('node')||'0000', key=v('key');
+  if(!/^[0-9a-fA-F]{8}$/.test(net)) throw new Error('NET ID must be 8 hex digits');
+  if(!/^[0-9a-fA-F]{4}$/.test(node)) throw new Error('NODE ID must be 4 hex digits');
+  if(!/^[0-9a-fA-F]{32}$/.test(key)) throw new Error('AES key must be 32 hex digits');
+  return {band:+v('band'),channel:+v('ch'),rate:+v('rate'),power:+v('pwr'),net_id:net,node_id:node,
+          mesh:+v('mesh'),node_mode:+v('nmode'),aes:+v('aes'),key};
+}
+async function save(side){
+  const el=S[side].el; let params;
+  try{params=collect(side)}catch(e){cfgMsg(side,e.message,'err');return}
+  cfgMsg(side,'Saving…'); $(el,'save').disabled=true;
+  try{
+    const j=await api('/api/save',{side,params});
+    showParams(side,j,true);
+    const bad=Object.keys(params).filter(k=>String(params[k]).toUpperCase()!==String(j.params[k]).toUpperCase());
+    if(bad.length) cfgMsg(side,'Module did not keep: '+bad.join(', '),'err');
+    else cfgMsg(side,`Saved ✓ and verified: ${j.info.rate_bps} bps, ${j.info.freq_mhz} MHz`,'ok');
+  }catch(e){cfgMsg(side,e.message,'err')}
+  $(el,'save').disabled=false; poll();
+}
+function showParams(side,j,force){
+  const el=S[side].el,p=j.params,i=j.info;
+  if(S[side].dirty&&!force){S[side].params=p;markDirty(side);return}  // keep the user's unsaved edits
+  S[side].params=p; S[side].band=p.band; S[side].dirty=false;
+  $(el,'band').value=p.band; fillChannels($(el,'ch'),p.band,p.channel);
   $(el,'rate').value=p.rate; $(el,'pwr').value=p.power; $(el,'net').value=p.net_id;
+  $(el,'node').value=p.node_id; $(el,'mesh').value=p.mesh; $(el,'nmode').value=p.node_mode;
+  $(el,'aes').value=p.aes; $(el,'key').value=p.key;
+  el.querySelectorAll('.dirty').forEach(f=>f.classList.remove('dirty'));
   $(el,'info').innerHTML=`<b>${i.freq_mhz} MHz</b> · ${i.rate_bps} bps · ${i.power_dbm>0?'+':''}${i.power_dbm} dBm · NET ${p.net_id} · NODE ${p.node_id} · UART ${i.uart} · ${p.mesh?'MESH':'non-MESH'} · AES ${p.aes?'on':'off'}`;
 }
-async function read(side){
-  cfgMsg(side,'Reading…');
-  try{const j=await api('/api/read',{side});showParams(side,j);cfgMsg(side,j.version,'ok')}
-  catch(e){cfgMsg(side,e.message,'err')}
+async function read(side,force){
+  S[side].reading=true; if(force) cfgMsg(side,'Reading…');
+  try{const j=await api('/api/read',{side});showParams(side,j,force);if(!S[side].dirty)cfgMsg(side,'Read ✓ '+j.version,'ok')}
+  catch(e){cfgMsg(side,e.message,'err'); if(!S[side].params) S[side].params={}}
+  S[side].reading=false; poll();
 }
 
 function fmtT(t){const d=new Date(t*1000);return d.toLocaleTimeString([], {hour12:false})+'.'+String(d.getMilliseconds()).padStart(3,'0')}
@@ -211,7 +262,9 @@ function render(st){
     const ctl=m&&m.set_line!=='none';
     $(el,'mcfg').disabled=!ctl; $(el,'mdata').disabled=!ctl;
     $(el,'mcfg').title=$(el,'mdata').title=ctl?'':'SET is hardwired: jumper to GND = config, open = data (power-cycle after moving it)';
-    for(const k of ['read','apply','rssi']) $(el,k).disabled=!m||m.mode==='data';
+    for(const k of ['read','save','rssi']) $(el,k).disabled=!m||!m.alive||S[side].reading;
+    if(m&&m.alive&&!S[side].params&&!S[side].reading) read(side,false);
+    if(!m&&S[side].params){S[side].params=null;S[side].dirty=false;$(el,'info').textContent='Not read yet'}
     $(el,'send').disabled=!m||m.mode==='config';
     const cw=m&&m.cw&&m.cw.on;
     $(el,'cw').disabled=!m||(m.mode==='config'&&!cw);
@@ -251,7 +304,7 @@ document.getElementById('reset').onclick=async()=>{
   try{
     const j=await api('/api/reset',{set_line:'rts'});
     for(const side of ['A','B']){
-      const el=S[side].el; $(el,'log').innerHTML=''; S[side].lastId=0; S[side].params=null;
+      const el=S[side].el; $(el,'log').innerHTML=''; S[side].lastId=0; S[side].params=null; S[side].dirty=false;
       $(el,'info').textContent='Not read yet'; cfgMsg(side,'');
     }
     const short=v=>String(v).replace('/dev/cu.','');
@@ -261,7 +314,7 @@ document.getElementById('reset').onclick=async()=>{
   btn.disabled=false;
 };
 document.getElementById('syncAB').onclick=async()=>{
-  try{const j=await api('/api/sync',{src:'A',dst:'B'});showParams('B',j);cfgMsg('B','Matched to A ✓','ok')}catch(e){toast(e.message)}
+  try{const j=await api('/api/sync',{src:'A',dst:'B'});showParams('B',j,true);cfgMsg('B','Matched to A ✓ (saved on B)','ok')}catch(e){toast(e.message)}
 };
 poll(); setInterval(poll,400);
 </script>

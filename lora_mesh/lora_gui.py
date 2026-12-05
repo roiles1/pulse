@@ -241,6 +241,20 @@ class Module:
                          "%(power_dbm)+d dBm" % describe(back))
         return back
 
+    def with_config(self, fn):
+        """Run fn in config mode; if the module was in data mode, go back after."""
+        prev = self.mode
+        if prev != "config":
+            if self.set_line == "none":
+                raise RuntimeError("SET is hardwired: put the module in config mode "
+                                   "with the jumper first")
+            self.set_mode("config")
+        try:
+            return fn()
+        finally:
+            if prev == "data":
+                self.set_mode("data")
+
     def read_rssi(self):
         return self._cmd(b"\x04").decode(errors="replace").strip()
 
@@ -406,9 +420,10 @@ def link_test(src, dst, count):
 
 def sync(src, dst):
     """Copy the RF settings (and network/key) of src onto dst."""
-    s = mod(src).read_params()
+    a, b = mod(src), mod(dst)
+    s = a.with_config(a.read_params)
     keys = ("channel", "band", "rate", "power", "net_id", "mesh", "aes", "key")
-    return mod(dst).write_params({k: s[k] for k in keys})
+    return b.with_config(lambda: b.write_params({k: s[k] for k in keys}))
 
 
 # ---------------------------------------------------------------------- http
@@ -474,14 +489,15 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True, "version": mod(side).version}
         if path == "/api/read":
             m = mod(side)
-            v = m.read_version()
-            p = m.read_params()
+            v, p = m.with_config(lambda: (m.read_version(), m.read_params()))
             return {"version": v, "params": p, "info": describe(p)}
-        if path == "/api/write":
-            p = mod(side).write_params(r["params"])
+        if path in ("/api/write", "/api/save"):
+            m = mod(side)
+            p = m.with_config(lambda: m.write_params(r["params"]))
             return {"params": p, "info": describe(p)}
         if path == "/api/rssi":
-            return {"rssi": mod(side).read_rssi()}
+            m = mod(side)
+            return {"rssi": m.with_config(m.read_rssi)}
         if path == "/api/send":
             data = (bytes.fromhex(r["text"].replace(" ", "")) if r.get("hex")
                     else r["text"].encode())
@@ -506,6 +522,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="bind address; 0.0.0.0 to open the GUI from another computer")
     ap.add_argument("--a", default=PREFERRED["A"], help="adapter serial for side A")
     ap.add_argument("--b", default=PREFERRED["B"], help="adapter serial for side B")
     ap.add_argument("--no-autoconnect", action="store_true",
@@ -514,9 +532,11 @@ def main():
     PREFERRED.update(A=a.a, B=a.b)
     if not a.no_autoconnect:
         print("auto-connect:", reset_all()["result"])
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
     url = f"http://localhost:{a.port}"
     print(f"LoRa611Pro GUI on {url}  (Ctrl+C to quit)")
+    if a.host not in ("127.0.0.1", "localhost"):
+        print(f"  listening on {a.host}:{a.port}: open http://<this-machine-ip>:{a.port} from the LAN")
     if not a.no_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()
     try:
