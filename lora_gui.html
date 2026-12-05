@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoRa Link</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#15171c;--mute:#667085;--line:#e2e5ea;--acc:#2563eb;--acc-ink:#fff;
+--ok:#15803d;--warn:#b45309;--bad:#dc2626;--tx:#e8effd;--rx:#e7f6ec;--sys:#f1f2f4;--input:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1014;--card:#171a20;--ink:#e6e8ec;--mute:#8d95a5;--line:#2a2f39;
+--acc:#5b9cf6;--acc-ink:#0b1220;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--tx:#1b2a45;--rx:#15301f;--sys:#1e222a;--input:#0f1217}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:17px;margin:0;font-weight:650}
+h1 small{font-weight:400;color:var(--mute);margin-left:6px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px 20px;max-width:1400px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr;padding:16px}header{padding:12px 16px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.card h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:3px}
+select,input,button{font:inherit;color:var(--ink);background:var(--input);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+input[type=checkbox]{padding:0}
+button{background:var(--card);cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled){border-color:var(--acc)}
+button.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.badge.config{color:var(--warn);border-color:var(--warn)}
+.badge.data{color:var(--ok);border-color:var(--ok)}
+.badge.off{color:var(--mute)}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:0;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+legend{font-size:12px;color:var(--mute);padding:0 4px}
+.kv{font-size:12px;color:var(--mute)}
+.kv b{color:var(--ink);font-weight:600}
+.msg{font-size:12px;min-height:16px}
+.msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
+.log{height:280px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:5px;background:var(--bg)}
+.e{padding:5px 8px;border-radius:6px;max-width:92%;word-break:break-word;font-size:13px}
+.e .t{font-size:10px;color:var(--mute);margin-right:6px;font-variant-numeric:tabular-nums}
+.e .h{display:block;font:11px ui-monospace,Menlo,monospace;color:var(--mute);margin-top:2px}
+.e.tx{background:var(--tx);align-self:flex-end}
+.e.rx{background:var(--rx);align-self:flex-start}
+.e.sys{background:var(--sys);align-self:center;font-size:12px;color:var(--mute)}
+.send{display:flex;gap:8px}
+.send input[type=text]{flex:1;min-width:0}
+.hint{font-size:12px;color:var(--mute);margin:0}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>LoRa Link <small>LoRa611Pro × 2</small></h1>
+  <div class="bar">
+    <button id="reset" title="Disconnect all, rescan USB, reconnect A=BG03SA1C and B=BG03YHR6 (SET via RTS)">⟳ Reset</button>
+    <button id="syncAB" title="Copy A's channel, rate, power, NET ID and key onto B (both in config mode)">Match B to A</button>
+    <label style="flex-direction:row;align-items:center;gap:6px">Pings <input id="pingN" type="number" min="1" max="20" value="5" style="width:56px"></label>
+    <button id="testAB" class="primary">Link test A → B</button>
+    <button id="testBA" class="primary">Link test B → A</button>
+  </div>
+</header>
+<main id="main"></main>
+<div id="toast"></div>
+
+<template id="tpl">
+  <section class="card">
+    <h2>Module <span data-k="side"></span> <span class="badge off" data-k="badge">offline</span></h2>
+    <div class="row">
+      <label>Port <select data-k="port"></select></label>
+      <label>SET wired to
+        <select data-k="setline">
+          <option value="none">Hardwired jumper</option>
+          <option value="dtr">FTDI DTR</option>
+          <option value="rts">FTDI RTS</option>
+        </select></label>
+      <label>&nbsp;<button data-k="conn">Connect</button></label>
+    </div>
+    <div class="row">
+      <button data-k="mcfg">Config mode</button>
+      <button data-k="mdata">Data mode</button>
+      <span class="kv" data-k="ver"></span>
+    </div>
+    <fieldset>
+      <legend>Radio settings (config mode)</legend>
+      <div class="row">
+        <label>Channel <select data-k="ch"></select></label>
+        <label>Air rate <select data-k="rate"></select></label>
+        <label>Power <select data-k="pwr"></select></label>
+        <label>NET ID <input data-k="net" size="9" maxlength="8" placeholder="00000000"></label>
+      </div>
+      <div class="kv" data-k="info">Not read yet</div>
+      <div class="row">
+        <button data-k="read">Read</button>
+        <button data-k="apply">Apply</button>
+        <button data-k="rssi">RSSI</button>
+      </div>
+      <div class="msg" data-k="cfgmsg"></div>
+    </fieldset>
+    <div class="log" data-k="log"></div>
+    <div class="send">
+      <input type="text" data-k="txt" placeholder="Message (data mode)" maxlength="200">
+      <label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" data-k="hex">hex</label>
+      <button class="primary" data-k="send">Send</button>
+    </div>
+    <div class="row">
+      <button data-k="cw" title="Back-to-back 200-byte packets for power/spectrum measurement (data mode)">Continuous TX</button>
+      <span class="kv" data-k="cwinfo"></span>
+    </div>
+  </section>
+</template>
+
+<script>
+const RATES=[91,164,296,656,830,1557,2932,4750,9501,17353];
+const PWR=[-1,2,5,8,11,14,17,20];
+const BANDBASE={1:414.92,2:470.92,3:849.92,4:895.92};
+const S={A:{},B:{}};          // per-side DOM refs + state
+let lastState=null;
+
+const $=(root,k)=>root.querySelector(`[data-k="${k}"]`);
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('show'),3500)}
+async function api(path,body){
+  const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json(); if(j.error) throw new Error(j.error); return j;
+}
+function fillChannels(sel,band,keep){
+  const base=BANDBASE[band]||BANDBASE[1]; sel.innerHTML='';
+  for(let c=1;c<=40;c++){const o=new Option(`${c} · ${(base+c-1).toFixed(2)} MHz`,c);sel.add(o)}
+  sel.value=keep||20;
+}
+function cfgMsg(side,text,cls){const m=$(S[side].el,'cfgmsg');m.textContent=text;m.className='msg '+(cls||'')}
+
+function build(side){
+  const el=document.getElementById('tpl').content.firstElementChild.cloneNode(true);
+  document.getElementById('main').appendChild(el);
+  S[side]={el,band:1,lastId:0,params:null};
+  $(el,'side').textContent=side;
+  RATES.forEach((r,i)=>$(el,'rate').add(new Option(`${r} bps`,i)));
+  PWR.forEach((p,i)=>$(el,'pwr').add(new Option(`${i} · ${p>0?'+':''}${p} dBm`,i)));
+  fillChannels($(el,'ch'),1,20); $(el,'rate').value=3; $(el,'pwr').value=7;
+  try{$(el,'setline').value=localStorage.getItem('lora.set.'+side)||'rts'}catch(e){$(el,'setline').value='rts'}
+
+  $(el,'conn').onclick=async()=>{
+    const st=lastState?.modules?.[side];
+    try{
+      if(st){await api('/api/disconnect',{side})}
+      else{
+        try{localStorage.setItem('lora.set.'+side,$(el,'setline').value)}catch(e){}
+        await api('/api/connect',{side,port:$(el,'port').value,set_line:$(el,'setline').value});
+      }
+      await poll();
+    }catch(e){toast(e.message)}
+  };
+  const setMode=mode=>async()=>{try{await api('/api/mode',{side,mode});await poll();if(mode==='config')await read(side)}catch(e){toast(e.message);poll()}};
+  $(el,'mcfg').onclick=setMode('config');
+  $(el,'mdata').onclick=setMode('data');
+  $(el,'read').onclick=()=>read(side);
+  $(el,'apply').onclick=async()=>{
+    const net=$(el,'net').value.trim()||'00000000';
+    if(!/^[0-9a-fA-F]{8}$/.test(net)){cfgMsg(side,'NET ID must be 8 hex digits','err');return}
+    cfgMsg(side,'Writing…');
+    try{
+      const j=await api('/api/write',{side,params:{channel:+$(el,'ch').value,rate:+$(el,'rate').value,power:+$(el,'pwr').value,net_id:net}});
+      showParams(side,j); cfgMsg(side,'Saved ✓','ok');
+    }catch(e){cfgMsg(side,e.message,'err')}
+  };
+  $(el,'rssi').onclick=async()=>{try{const j=await api('/api/rssi',{side});cfgMsg(side,`RSSI ${j.rssi} dBm`,'ok')}catch(e){cfgMsg(side,e.message,'err')}};
+  const send=async()=>{
+    const t=$(el,'txt'); if(!t.value) return;
+    try{await api('/api/send',{side,text:t.value,hex:$(el,'hex').checked});t.value='';poll()}catch(e){toast(e.message)}
+  };
+  $(el,'send').onclick=send;
+  $(el,'cw').onclick=async()=>{
+    const on=!(lastState?.modules?.[side]?.cw?.on);
+    try{await api('/api/cw',{side,on});poll()}catch(e){toast(e.message)}
+  };
+  $(el,'txt').addEventListener('keydown',e=>{if(e.key==='Enter')send()});
+}
+
+function showParams(side,j){
+  const el=S[side].el,p=j.params,i=j.info; S[side].params=p; S[side].band=p.band;
+  fillChannels($(el,'ch'),p.band,p.channel);
+  $(el,'rate').value=p.rate; $(el,'pwr').value=p.power; $(el,'net').value=p.net_id;
+  $(el,'info').innerHTML=`<b>${i.freq_mhz} MHz</b> · ${i.rate_bps} bps · ${i.power_dbm>0?'+':''}${i.power_dbm} dBm · NET ${p.net_id} · NODE ${p.node_id} · UART ${i.uart} · ${p.mesh?'MESH':'non-MESH'} · AES ${p.aes?'on':'off'}`;
+}
+async function read(side){
+  cfgMsg(side,'Reading…');
+  try{const j=await api('/api/read',{side});showParams(side,j);cfgMsg(side,j.version,'ok')}
+  catch(e){cfgMsg(side,e.message,'err')}
+}
+
+function fmtT(t){const d=new Date(t*1000);return d.toLocaleTimeString([], {hour12:false})+'.'+String(d.getMilliseconds()).padStart(3,'0')}
+function render(st){
+  lastState=st;
+  for(const side of ['A','B']){
+    const el=S[side].el,m=st.modules[side];
+    const sel=$(el,'port'),cur=m?m.port:sel.value;
+    const opts=[...new Set([...st.ports,...(m?[m.port]:[])])];
+    if(sel.options.length!==opts.length||[...sel.options].some((o,i)=>o.value!==opts[i])){
+      sel.innerHTML=''; opts.forEach(p=>sel.add(new Option(p.replace('/dev/cu.',''),p)));
+      if(!m){const other=st.modules[side==='A'?'B':'A'];const free=opts.find(p=>!other||p!==other.port);sel.value=opts.includes(cur)&&cur?cur:(side==='B'&&free?free:opts[0]||'')}
+    }
+    if(m) sel.value=m.port;
+    sel.disabled=!!m; $(el,'setline').disabled=!!m;
+    $(el,'conn').textContent=m?'Disconnect':'Connect';
+    $(el,'conn').disabled=!m&&!st.ports.length;
+    const b=$(el,'badge'); const mode=m?(m.alive?m.mode:'error'):'offline';
+    b.textContent=mode; b.className='badge '+(m?(mode==='config'?'config':mode==='data'?'data':''):'off');
+    const ctl=m&&m.set_line!=='none';
+    $(el,'mcfg').disabled=!ctl; $(el,'mdata').disabled=!ctl;
+    $(el,'mcfg').title=$(el,'mdata').title=ctl?'':'SET is hardwired: jumper to GND = config, open = data (power-cycle after moving it)';
+    for(const k of ['read','apply','rssi']) $(el,k).disabled=!m||m.mode==='data';
+    $(el,'send').disabled=!m||m.mode==='config';
+    const cw=m&&m.cw&&m.cw.on;
+    $(el,'cw').disabled=!m||(m.mode==='config'&&!cw);
+    $(el,'cw').textContent=cw?'Stop continuous TX':'Continuous TX';
+    $(el,'cw').className=cw?'primary':'';
+    $(el,'cwinfo').textContent=m&&m.cw?(cw?`ON · ${m.cw.bytes} B every ${m.cw.period_ms} ms @ ${m.cw.rate_bps} bps · ${m.cw.sent} sent`:`off · ${m.cw.sent} sent`):'';
+    $(el,'ver').textContent=m&&m.version?m.version:'';
+    // log: append only new entries
+    const log=$(el,'log');
+    if(!m){ if(S[side].lastId){log.innerHTML='';S[side].lastId=0} continue }
+    const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-20;
+    for(const e of m.log){
+      if(e.id<=S[side].lastId) continue;
+      S[side].lastId=e.id;
+      const d=document.createElement('div'); d.className='e '+e.dir;
+      const lbl=e.dir==='tx'?'sent':e.dir==='rx'?'received':'';
+      d.innerHTML=`<span class="t">${fmtT(e.t)} ${lbl}</span>`;
+      d.appendChild(document.createTextNode(e.text));
+      if(e.hex&&e.dir!=='sys'){const h=document.createElement('span');h.className='h';h.textContent=e.hex;d.appendChild(h)}
+      log.appendChild(d);
+    }
+    if(stick) log.scrollTop=log.scrollHeight;
+  }
+}
+async function poll(){try{render(await api('/api/state'))}catch(e){}}
+
+async function linkTest(src,dst){
+  const n=+document.getElementById('pingN').value||5;
+  toast(`Link test ${src} → ${dst}: sending ${n} pings…`);
+  try{const j=await api('/api/linktest',{src,dst,count:n});toast(j.summary)}catch(e){toast(e.message)}
+}
+build('A'); build('B');
+document.getElementById('testAB').onclick=()=>linkTest('A','B');
+document.getElementById('testBA').onclick=()=>linkTest('B','A');
+document.getElementById('reset').onclick=async()=>{
+  const btn=document.getElementById('reset'); btn.disabled=true; toast('Resetting…');
+  try{
+    const j=await api('/api/reset',{set_line:'rts'});
+    for(const side of ['A','B']){
+      const el=S[side].el; $(el,'log').innerHTML=''; S[side].lastId=0; S[side].params=null;
+      $(el,'info').textContent='Not read yet'; cfgMsg(side,'');
+    }
+    const short=v=>String(v).replace('/dev/cu.','');
+    toast(`A: ${short(j.result.A)} · B: ${short(j.result.B)}`);
+    await poll();
+  }catch(e){toast(e.message)}
+  btn.disabled=false;
+};
+document.getElementById('syncAB').onclick=async()=>{
+  try{const j=await api('/api/sync',{src:'A',dst:'B'});showParams('B',j);cfgMsg('B','Matched to A ✓','ok')}catch(e){toast(e.message)}
+};
+poll(); setInterval(poll,400);
+</script>
+</body>
+</html>
