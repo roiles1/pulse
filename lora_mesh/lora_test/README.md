@@ -68,7 +68,7 @@ NET ID 0, non-MESH, AES off.**
 ## 4. Control GUI: `lora_gui.py`
 
 ```bash
-python3 lora_gui.py          # http://localhost:8810, needs pyserial
+python3 lora_mesh/lora_gui.py   # http://localhost:8810, needs pyserial
 ```
 
 On start-up and with **⟳ Reset** it rescans USB and connects A = `BG03SA1C`, B = `BG03YHR6`
